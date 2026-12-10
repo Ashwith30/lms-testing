@@ -30,6 +30,7 @@ export const ReconductModal: React.FC<ReconductModalProps> = ({
   const [reconductMode, setReconductMode] = useState<'schedule_existing' | 'clone_and_schedule'>('schedule_existing');
   
   const [date, setDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [startTime, setStartTime] = useState('');
   const [endTime, setEndTime] = useState('');
   const [assignedTo, setAssignedTo] = useState('all');
@@ -41,19 +42,20 @@ export const ReconductModal: React.FC<ReconductModalProps> = ({
   useEffect(() => {
     if (isOpen && test) {
       setErrorMsg(null);
-      // Default to today and smart times
+      // Default to today and smart times rounded cleanly up to next 5-minute mark
       const now = new Date();
-      const yyyy = now.getFullYear();
-      const mm = String(now.getMonth() + 1).padStart(2, '0');
-      const dd = String(now.getDate()).padStart(2, '0');
-      setDate(`${yyyy}-${mm}-${dd}`);
+      const roundedStart = new Date(Math.ceil(now.getTime() / (5 * 60000)) * (5 * 60000));
+      const defaultEnd = new Date(roundedStart.getTime() + 120 * 60000);
 
-      const startH = String(now.getHours()).padStart(2, '0');
-      const startM = String(Math.ceil(now.getMinutes() / 5) * 5 % 60).padStart(2, '0');
-      setStartTime(`${startH}:${startM}`);
+      const fmtDate = (d: Date) =>
+        `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const fmtTime = (d: Date) =>
+        `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 
-      const endH = String((now.getHours() + 2) % 24).padStart(2, '0');
-      setEndTime(`${endH}:${startM}`);
+      setDate(fmtDate(roundedStart));
+      setStartTime(fmtTime(roundedStart));
+      setEndDate(fmtDate(defaultEnd));
+      setEndTime(fmtTime(defaultEnd));
 
       setCustomTitle(`${test.title} (Reconduct)`);
 
@@ -68,15 +70,21 @@ export const ReconductModal: React.FC<ReconductModalProps> = ({
     }
   }, [isOpen, test]);
 
-  // Quick preset helper
+  // Quick preset helper (handles midnight & +24h rollover accurately)
   const handleQuickDuration = (extraMinutes: number) => {
     setErrorMsg(null);
     if (!startTime) return;
-    const [h, m] = startTime.split(':').map(Number);
-    const startMins = h * 60 + m;
-    const endMins = (startMins + extraMinutes) % (24 * 60);
-    const endH = String(Math.floor(endMins / 60)).padStart(2, '0');
-    const endM = String(endMins % 60).padStart(2, '0');
+    const baseDate = date || new Date().toISOString().slice(0, 10);
+    if (!date) setDate(baseDate);
+    const startDt = new Date(`${baseDate}T${startTime}`);
+    if (Number.isNaN(startDt.getTime())) return;
+    const endDt = new Date(startDt.getTime() + extraMinutes * 60000);
+    const eyyyy = endDt.getFullYear();
+    const emm = String(endDt.getMonth() + 1).padStart(2, '0');
+    const edd = String(endDt.getDate()).padStart(2, '0');
+    const endH = String(endDt.getHours()).padStart(2, '0');
+    const endM = String(endDt.getMinutes()).padStart(2, '0');
+    setEndDate(`${eyyyy}-${emm}-${edd}`);
     setEndTime(`${endH}:${endM}`);
   };
 
@@ -84,6 +92,7 @@ export const ReconductModal: React.FC<ReconductModalProps> = ({
 
   const handleReconduct = async () => {
     setErrorMsg(null);
+    const resolvedEndDate = endDate || date;
     if (!date || !startTime || !endTime) {
       const msg = 'Please specify session date and testing time window';
       setErrorMsg(msg);
@@ -91,8 +100,15 @@ export const ReconductModal: React.FC<ReconductModalProps> = ({
       return;
     }
 
+    if (assignedTo === 'custom' && !customBatch.trim()) {
+      const msg = 'Please specify a custom batch name';
+      setErrorMsg(msg);
+      toast(msg, 'error');
+      return;
+    }
+
     const startDateTime = new Date(`${date}T${startTime}`);
-    const endDateTime = new Date(`${date}T${endTime}`);
+    const endDateTime = new Date(`${resolvedEndDate}T${endTime}`);
 
     if (endDateTime <= startDateTime) {
       const msg = 'End time must be after start time';

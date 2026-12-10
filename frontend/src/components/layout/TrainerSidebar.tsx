@@ -60,7 +60,7 @@ export const TrainerSidebar = () => {
           <p className="px-3 mb-1.5 text-[10px] font-semibold text-[#9099a8] uppercase tracking-wider">Main</p>
           <div className="mb-1">
             {mainNav.map((item) => (
-              <NavLink key={item.path} to={item.path} className={linkClasses}>
+              <NavLink key={item.path} to={item.path} end className={linkClasses}>
                 <item.icon className="mr-2.5 h-[18px] w-[18px] flex-shrink-0 opacity-60 group-hover:opacity-80" />
                 {item.label}
               </NavLink>
@@ -72,7 +72,7 @@ export const TrainerSidebar = () => {
           <p className="px-3 mb-1.5 text-[10px] font-semibold text-[#9099a8] uppercase tracking-wider">Resources</p>
           <div>
             {secondaryNav.map((item) => (
-              <NavLink key={item.path} to={item.path} className={linkClasses}>
+              <NavLink key={item.path} to={item.path} end className={linkClasses}>
                 <item.icon className="mr-2.5 h-[18px] w-[18px] flex-shrink-0 opacity-60 group-hover:opacity-80" />
                 {item.label}
               </NavLink>

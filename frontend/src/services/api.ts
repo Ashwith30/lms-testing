@@ -85,6 +85,19 @@ api.interceptors.response.use(
           const currentPath = window.location.pathname || '';
           if (!isAuthRoute(currentPath) && !isRedirecting) {
             isRedirecting = true;
+            try {
+              const lowerPath = currentPath.toLowerCase();
+              const portalLogin = lowerPath.startsWith('/trainer')
+                ? '/trainer/login'
+                : lowerPath.startsWith('/institution')
+                  ? '/institution/login'
+                  : lowerPath.startsWith('/admin')
+                    ? '/admin/login'
+                    : '/student/login';
+              sessionStorage.setItem('lms_redirect_login', portalLogin);
+            } catch {
+              // Ignore if sessionStorage is unavailable
+            }
             window.location.href = '/login';
           }
         }

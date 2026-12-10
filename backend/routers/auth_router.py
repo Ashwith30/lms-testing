@@ -17,7 +17,7 @@ def login(creds: dict, request: Request = None, db: Session = Depends(get_db)):
     identifier = creds.get("identifier")
     password = creds.get("password")
     
-    if not identifier or not password:
+    if not isinstance(identifier, str) or not isinstance(password, str) or not identifier.strip() or not password:
         raise HTTPException(status_code=400, detail="Identifier and password required")
 
     user = rate_limiter.handle_login_attempt(request, db, identifier, password)
@@ -55,6 +55,7 @@ def register_student(
 
     existing_email = db.query(models.User).filter(models.User.email.ilike(email)).first()
     if existing_email:
+        rate_limiter.record_registration_event(request, db)
         raise HTTPException(status_code=400, detail="A user with this email address already exists.")
         
     if student_id and isinstance(student_id, str):
@@ -62,6 +63,7 @@ def register_student(
         if student_id:
             existing_id = db.query(models.StudentProfile).filter(models.StudentProfile.studentNumber == student_id).first()
             if existing_id:
+                rate_limiter.record_registration_event(request, db)
                 raise HTTPException(status_code=400, detail="A user with this Roll No / Student ID already exists.")
     else:
         student_id = None

@@ -70,6 +70,20 @@ def get_materials(
 
     query = query.order_by(models.Material.createdAt.desc())
 
+    if current_user.role == "trainer":
+        all_items = query.all()
+        authorized_items = [
+            m for m in all_items
+            if check_trainer_material_access(current_user, m, db)
+        ]
+        if page is not None:
+            p = max(1, page)
+            l = max(1, limit) if limit else 50
+            total = len(authorized_items)
+            items = authorized_items[(p - 1) * l : p * l]
+            return {"data": items, "total": total, "page": p, "limit": l}
+        return authorized_items
+
     if page is not None:
         p = max(1, page)
         l = max(1, limit) if limit else 50
@@ -94,6 +108,12 @@ def get_material(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access denied: You are not authorized to access this material."
             )
+    elif current_user.role == "trainer":
+        if not check_trainer_material_access(current_user, db_mat, db):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied: You are not authorized to access this material."
+            )
 
     return db_mat
 
@@ -112,6 +132,10 @@ def create_material(
         author_id = material.get("uploadedBy") or material.get("authorId") or current_user.id
 
     content_url = material.get("contentUrl") or material.get("url")
+    if isinstance(content_url, str) and content_url.strip():
+        lower_url = content_url.strip().lower()
+        if lower_url.startswith(("javascript:", "data:", "vbscript:")):
+            raise HTTPException(status_code=400, detail="Unsupported URL scheme for material.")
     description = material.get("description") or material.get("content")
     now = models.get_utc_now()
     
@@ -168,12 +192,15 @@ def update_material(
             detail="Access denied: You are not authorized to update materials authored by another trainer."
         )
 
+    ALLOWED_MATERIAL_UPDATE_FIELDS = {"title", "type", "courseId", "topicId"}
     for k, v in payload.items():
         if k == "isReleased":
             db_mat.isReleased = bool(v)
             if db_mat.isReleased and not db_mat.releasedAt:
                 db_mat.releasedAt = models.get_utc_now()
         elif k in ("url", "contentUrl"):
+            if isinstance(v, str) and v.strip().lower().startswith(("javascript:", "data:", "vbscript:")):
+                raise HTTPException(status_code=400, detail="Unsupported URL scheme for material.")
             db_mat.contentUrl = v
         elif k in ("content", "description"):
             db_mat.description = v
@@ -193,8 +220,13 @@ def update_material(
                     assigneeType="batch",
                     assigneeId=b_id
                 ))
-        elif hasattr(db_mat, k):
+        elif k in ALLOWED_MATERIAL_UPDATE_FIELDS:
             setattr(db_mat, k, v)
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Field '{k}' cannot be modified on learning materials."
+            )
 
     db_mat.updatedAt = models.get_utc_now()
     db.commit()

@@ -77,13 +77,18 @@ export const ProctoringSetupModal: React.FC<ProctoringSetupModalProps> = ({
 
         if (!isMounted) return;
 
-        // Run continuous check on preview
+        // Run continuous check on preview with in-flight guard to avoid concurrent TFJS pileup
+        let isDetecting = false;
         checkIntervalRef.current = setInterval(async () => {
-          if (videoRef.current && videoRef.current.readyState >= 2) {
+          if (isDetecting || !videoRef.current || videoRef.current.readyState < 2) return;
+          isDetecting = true;
+          try {
             const res = await detectObjectsInFrame(videoRef.current, model);
             if (isMounted) {
               setFaceDetected(res.personCount === 1);
             }
+          } finally {
+            isDetecting = false;
           }
         }, 600);
 

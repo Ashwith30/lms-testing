@@ -12,8 +12,7 @@ def get_or_create_department(db: Session, dept_name: Optional[str]) -> Optional[
     new_id = models.generate_uuid("dept-")
     new_dept = models.Department(id=new_id, name=dept_name)
     db.add(new_dept)
-    db.commit()
-    db.refresh(new_dept)
+    db.flush()
     return new_id
 
 def get_or_create_batch(db: Session, batch_name: Optional[str], dept_id: Optional[str]) -> Optional[str]:
@@ -29,6 +28,5 @@ def get_or_create_batch(db: Session, batch_name: Optional[str], dept_id: Optiona
     new_id = models.generate_uuid("batch-")
     new_batch = models.Batch(id=new_id, name=batch_name, departmentId=dept_id)
     db.add(new_batch)
-    db.commit()
-    db.refresh(new_batch)
+    db.flush()
     return new_id

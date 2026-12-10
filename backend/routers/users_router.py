@@ -1,5 +1,6 @@
 import datetime
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from typing import List, Optional, Union
 import models
@@ -19,6 +20,12 @@ def get_all_users(
     current_user: models.User = Depends(require_roles("admin", "institution", "trainer"))
 ):
     query = db.query(models.User)
+    if current_user.role == "trainer":
+        # Trainers can only list students (and themselves), not admins/institutions/other trainers
+        query = query.filter((models.User.role == "student") | (models.User.id == current_user.id))
+    elif current_user.role == "institution":
+        # Institutions cannot enumerate platform administrators
+        query = query.filter(models.User.role != "admin")
     if role:
         query = query.filter(models.User.role == role)
     if page is not None:
@@ -41,6 +48,10 @@ def get_user(
     user = db.query(models.User).filter(models.User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+    if current_user.role == "trainer" and user.id != current_user.id and user.role != "student":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    if current_user.role == "institution" and user.id != current_user.id and user.role == "admin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
     return user
 
 @router.put("/{user_id}", response_model=schemas.User)
@@ -56,6 +67,13 @@ def update_user(
     user = db.query(models.User).filter(models.User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+
+    # Prevent horizontal/vertical privilege escalation by institution role
+    if current_user.role == "institution" and user.id != current_user.id and user.role in ("admin", "institution"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Institution accounts are not authorized to modify administrator or peer institution accounts."
+        )
 
     # 1. Role-based field allowlist and authorization enforcement
     if current_user.role == "student":
@@ -116,11 +134,16 @@ def update_user(
                 raise HTTPException(status_code=400, detail="Invalid status specified.")
             user.status = norm_status
 
-        if req.email is not None and req.email.strip() and req.email.strip() != user.email:
-            existing = db.query(models.User).filter(models.User.email == req.email.strip(), models.User.id != user_id).first()
-            if existing:
-                raise HTTPException(status_code=400, detail="Email already in use")
-            user.email = req.email.strip()
+        if req.email is not None and req.email.strip():
+            norm_email = req.email.strip().lower()
+            if norm_email != (user.email or "").strip().lower():
+                existing = db.query(models.User).filter(
+                    func.lower(models.User.email) == norm_email,
+                    models.User.id != user_id
+                ).first()
+                if existing:
+                    raise HTTPException(status_code=400, detail="Email already in use")
+                user.email = norm_email
 
         # Department assignment for students (resolve existing only; no dynamic creation)
         if req.department is not None and user.role == "student":

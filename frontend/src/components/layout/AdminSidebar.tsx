@@ -13,7 +13,8 @@ import {
   LogOut,
   Puzzle,
   Gamepad2,
-  Video
+  Video,
+  BookMarked
 } from 'lucide-react';
 import { cn } from '../ui/Button';
 import { Logo } from '../ui/Logo';
@@ -40,6 +41,7 @@ export const AdminSidebar = () => {
   const secondaryNav = [
     { label: 'Question Banks',    icon: Database,        path: '/admin/question-bank' },
     { label: 'Upload Questions',  icon: Upload,          path: '/admin/question-bank/upload' },
+    { label: 'Materials',         icon: BookMarked,      path: '/admin/materials' },
     { label: 'Quizzes',           icon: Puzzle,          path: '/admin/quizzes' },
     { label: 'Games',             icon: Gamepad2,        path: '/admin/games' },
     { label: 'Video Lectures',    icon: Video,           path: '/admin/videos' },
@@ -63,7 +65,7 @@ export const AdminSidebar = () => {
           <p className="px-3 mb-1.5 text-[10px] font-semibold text-[#9099a8] uppercase tracking-wider">Admin</p>
           <div className="mb-1">
             {mainNav.map((item) => (
-              <NavLink key={item.path} to={item.path} className={linkClasses}>
+              <NavLink key={item.path} to={item.path} end className={linkClasses}>
                 <item.icon className="mr-2.5 h-[18px] w-[18px] flex-shrink-0 opacity-60 group-hover:opacity-80" />
                 {item.label}
               </NavLink>
@@ -75,7 +77,7 @@ export const AdminSidebar = () => {
           <p className="px-3 mb-1.5 text-[10px] font-semibold text-[#9099a8] uppercase tracking-wider">Resources</p>
           <div>
             {secondaryNav.map((item) => (
-              <NavLink key={item.path} to={item.path} className={linkClasses}>
+              <NavLink key={item.path} to={item.path} end className={linkClasses}>
                 <item.icon className="mr-2.5 h-[18px] w-[18px] flex-shrink-0 opacity-60 group-hover:opacity-80" />
                 {item.label}
               </NavLink>

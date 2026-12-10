@@ -1,6 +1,7 @@
 import * as tf from '@tensorflow/tfjs';
 import * as cocoSsd from '@tensorflow-models/coco-ssd';
 import { ViolationLog, ViolationType, ProctoringSummary } from '../types';
+import { api } from './api';
 
 let modelPromise: Promise<cocoSsd.ObjectDetection> | null = null;
 
@@ -23,7 +24,11 @@ export const loadCocoModel = async (): Promise<cocoSsd.ObjectDetection> => {
         console.warn('lite_mobilenet_v2 load error, loading mobilenet_v2 fallback:', err);
         return await cocoSsd.load({ base: 'mobilenet_v2' });
       }
-    })();
+    })().catch((err) => {
+      // Clear cached rejection so subsequent retries can succeed
+      modelPromise = null;
+      throw err;
+    });
   }
   return modelPromise;
 };
@@ -52,9 +57,9 @@ export const detectObjectsInFrame = async (
       p => p.class === 'person' && p.score >= 0.40
     );
 
-    // Filter for cell phone with strong confidence threshold
+    // Filter for cell phone with strong confidence threshold (avoid flagging calculators/wallets via 'remote')
     const phones = predictions.filter(
-      p => (p.class === 'cell phone' || p.class === 'remote') && p.score >= 0.50
+      p => p.class === 'cell phone' && p.score >= 0.55
     );
 
     return {
@@ -69,8 +74,6 @@ export const detectObjectsInFrame = async (
     return { personCount: -1, phoneDetected: false, predictions: [], isReady: false };
   }
 };
-
-import { api } from './api';
 
 /**
  * Capture an optimized low-res snapshot thumbnail (320x240 JPEG) for violation proof

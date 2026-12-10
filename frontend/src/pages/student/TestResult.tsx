@@ -40,7 +40,8 @@ export const TestResult = () => {
         try {
           const userId = localStorage.getItem('lms_current_user') || '';
           const results = await resultService.getStudentResults(userId);
-          const attempt = results.find(r => r.test.id === id);
+          // Match by attempt ID first (supports multi-attempt retakes), fallback to latest attempt by test ID
+          const attempt = results.find(r => r.id === id) || results.find(r => r.test.id === id);
           if (attempt) {
             setResult(attempt);
             // Fetch questions for detailed review if showResultImmediately is enabled
@@ -48,9 +49,8 @@ export const TestResult = () => {
               try {
                 const reviewQs = await testService.getAttemptReview(attempt.id);
                 setQuestions(reviewQs);
-              } catch {
-                const testQs = await testService.getQuestionsForTest(id);
-                setQuestions(testQs);
+              } catch (reviewErr) {
+                console.warn('Attempt review unavailable:', reviewErr);
               }
             }
           } else {
@@ -219,12 +219,13 @@ export const TestResult = () => {
     );
   }
 
-  const isPassed = (percentage || 0) >= 60;
+  const passThreshold = (result.test as any)?.passingPercentage ?? 60;
+  const isPassed = (percentage || 0) >= passThreshold;
   const violationLogsList: ViolationLog[] = result.violationLogs || [];
   const proctorSummary = result.proctoringSummary;
 
   return (
-    <div className="max-w-3xl mx-auto space-y-6 pt-4 pb-12">
+    <div className="max-w-3xl mx-auto space-y-6 pt-4 pb-12 px-4 sm:px-6">
       <Card className="overflow-hidden border-0 shadow-lg relative">
         <div className="absolute top-0 left-0 w-full h-32 bg-gradient-to-r from-blue-600 to-blue-500"></div>
         <CardContent className="p-4 sm:p-8 relative pt-20 sm:pt-24 text-center">

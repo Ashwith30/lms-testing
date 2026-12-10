@@ -86,14 +86,20 @@ export const CreateTest = () => {
       }
     };
     fetchData();
-  }, [id, navigate, toast, user]);
+  }, [id, navigate, toast, user?.id, user?.role]);
 
   const availableQuestions = allQuestions.filter(q => selectedBankIds.includes(q.questionBankId));
 
   const toggleBank = (bankId: string) => {
-    setSelectedBankIds(prev => 
-      prev.includes(bankId) ? prev.filter(b => b !== bankId) : [...prev, bankId]
-    );
+    setSelectedBankIds(prev => {
+      const isRemoving = prev.includes(bankId);
+      if (isRemoving) {
+        const removedQIds = new Set(allQuestions.filter(q => q.questionBankId === bankId).map(q => q.id));
+        setSelectedQuestionIds(qPrev => qPrev.filter(qId => !removedQIds.has(qId)));
+        return prev.filter(b => b !== bankId);
+      }
+      return [...prev, bankId];
+    });
   };
 
   const toggleQuestion = (questionId: string) => {
@@ -109,7 +115,11 @@ export const CreateTest = () => {
 
   const handleAutoSelect = () => {
     const pickRandom = (arr: Question[], count: number) => {
-      const shuffled = [...arr].sort(() => 0.5 - Math.random());
+      const shuffled = [...arr];
+      for (let i = shuffled.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+      }
       return shuffled.slice(0, count).map(q => q.id);
     };
 
@@ -134,9 +144,13 @@ export const CreateTest = () => {
       toast('Please select at least one question', 'error');
       return;
     }
+    if (!Number.isFinite(settings.duration) || settings.duration <= 0) {
+      toast('Test duration must be greater than 0 minutes', 'error');
+      return;
+    }
 
     const testQuestions = allQuestions.filter(q => selectedQuestionIds.includes(q.id));
-    const totalMarks = testQuestions.reduce((sum, q) => sum + q.marks, 0);
+    const totalMarks = testQuestions.reduce((sum, q) => sum + (Number(q.marks) || 0), 0);
 
     setIsSaving(true);
     try {

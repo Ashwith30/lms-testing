@@ -11,6 +11,20 @@ except (ImportError, ValueError):
 def get_utc_now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
+def parse_utc_iso(ts):
+    if not ts or not isinstance(ts, str):
+        return None
+    try:
+        cleaned = ts.strip().replace("Z", "+00:00")
+        dt = datetime.datetime.fromisoformat(cleaned)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        else:
+            dt = dt.astimezone(datetime.timezone.utc)
+        return dt
+    except Exception:
+        return None
+
 def generate_uuid(prefix=""):
     u = str(uuid.uuid4())
     return f"{prefix}{u}" if prefix else u
@@ -408,11 +422,14 @@ class Attempt(Base):
         elif self.schedule and self.schedule.test and self.schedule.test.settings:
             duration = self.schedule.test.settings.get("duration", 60)
         try:
-            if not self.startedAt:
+            start = parse_utc_iso(self.startedAt)
+            if not start:
                 return None
-            start_clean = self.startedAt.replace("Z", "+00:00")
-            start = datetime.datetime.fromisoformat(start_clean)
             exp = start + datetime.timedelta(minutes=duration)
+            if self.schedule and self.schedule.endTime:
+                sched_end = parse_utc_iso(self.schedule.endTime)
+                if sched_end and sched_end < exp:
+                    exp = sched_end
             return exp.isoformat()
         except Exception:
             return None

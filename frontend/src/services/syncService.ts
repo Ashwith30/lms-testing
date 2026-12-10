@@ -15,13 +15,16 @@ interface PendingSyncItem {
   timestamp: string;
 }
 
+const QUEUE_STORAGE_KEY = 'lms_sync_pending_queue_v1';
+
 class AttemptSyncEngine {
   private queue: PendingSyncItem[] = [];
   private isFlushing = false;
   private statusListeners: ((status: SyncStatus, pendingCount: number) => void)[] = [];
-  private currentStatus: SyncStatus = 'synced';
+  private currentStatus: SyncStatus = typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'synced';
 
   constructor() {
+    this.loadQueue();
     if (typeof window !== 'undefined') {
       window.addEventListener('online', () => {
         this.notifyStatus('syncing');
@@ -31,7 +34,45 @@ class AttemptSyncEngine {
       window.addEventListener('offline', () => {
         this.notifyStatus('offline');
       });
+
+      // Periodically retry failed queue items even while navigator.onLine remains true (e.g. transient 5xx)
+      window.setInterval(() => {
+        if (this.queue.length > 0 && navigator.onLine && !this.isFlushing) {
+          this.flushQueue();
+        }
+      }, 10000);
     }
+  }
+
+  private loadQueue() {
+    try {
+      const raw = localStorage.getItem(QUEUE_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          this.queue = parsed;
+        }
+      }
+    } catch {
+      this.queue = [];
+    }
+  }
+
+  private persistQueue() {
+    try {
+      if (this.queue.length === 0) {
+        localStorage.removeItem(QUEUE_STORAGE_KEY);
+      } else {
+        localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(this.queue));
+      }
+    } catch (e) {
+      console.warn('Queue persistence warning:', e);
+    }
+  }
+
+  private enqueue(item: PendingSyncItem) {
+    this.queue.push(item);
+    this.persistQueue();
   }
 
   public subscribeStatus(listener: (status: SyncStatus, pendingCount: number) => void) {
@@ -123,7 +164,7 @@ class AttemptSyncEngine {
     };
 
     if (!navigator.onLine) {
-      this.queue.push(item);
+      this.enqueue(item);
       this.notifyStatus('offline');
       return false;
     }
@@ -139,11 +180,14 @@ class AttemptSyncEngine {
         violationLogs: cleanLogs,
         proctoringSummary
       });
-      this.notifyStatus('synced');
+      this.notifyStatus(this.queue.length === 0 ? 'synced' : 'syncing');
+      if (this.queue.length > 0) {
+        this.flushQueue();
+      }
       return true;
     } catch (err) {
       console.warn('Direct answer sync failed, queued for retry:', err);
-      this.queue.push(item);
+      this.enqueue(item);
       this.notifyStatus('offline');
       return false;
     }
@@ -158,15 +202,17 @@ class AttemptSyncEngine {
     violationLogs: ViolationLog[],
     proctoringSummary?: ProctoringSummary
   ): Promise<boolean> {
+    const item: PendingSyncItem = {
+      id: `${Date.now()}-${Math.random()}`,
+      attemptId,
+      violations,
+      violationLogs,
+      proctoringSummary,
+      timestamp: new Date().toISOString()
+    };
+
     if (!navigator.onLine) {
-      this.queue.push({
-        id: `${Date.now()}-${Math.random()}`,
-        attemptId,
-        violations,
-        violationLogs,
-        proctoringSummary,
-        timestamp: new Date().toISOString()
-      });
+      this.enqueue(item);
       this.notifyStatus('offline');
       return false;
     }
@@ -180,7 +226,9 @@ class AttemptSyncEngine {
       });
       return true;
     } catch (err) {
-      console.warn('Violation sync failed:', err);
+      console.warn('Violation sync failed, queued for retry:', err);
+      this.enqueue(item);
+      this.notifyStatus('offline');
       return false;
     }
   }
@@ -206,6 +254,7 @@ class AttemptSyncEngine {
           proctoringSummary: item.proctoringSummary
         });
         this.queue.shift();
+        this.persistQueue();
       }
       this.notifyStatus('synced');
     } catch (e) {
@@ -222,6 +271,8 @@ class AttemptSyncEngine {
   public clearLocalAttempt(attemptId: string) {
     try {
       localStorage.removeItem(`lms_attempt_${attemptId}_answers`);
+      this.queue = this.queue.filter(q => q.attemptId !== attemptId);
+      this.persistQueue();
     } catch {}
   }
 }

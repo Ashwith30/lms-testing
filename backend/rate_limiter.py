@@ -75,16 +75,17 @@ def get_client_ip(request: Optional[Request] = None) -> str:
         return peer_ip
 
     # If peer is a trusted proxy, inspect trusted headers:
-    # 1. Single client headers set by Render or Cloudflare
-    for header in ("True-Client-IP", "CF-Connecting-IP"):
-        val = request.headers.get(header)
-        if val:
-            val = val.strip()
-            try:
-                ipaddress.ip_address(val)
-                return val
-            except ValueError:
-                pass
+    # 1. Single client headers only when explicitly running behind Cloudflare/Akamai
+    if os.environ.get("TRUST_CLOUDFLARE_HEADERS", "").strip().lower() in ("1", "true", "yes"):
+        for header in ("True-Client-IP", "CF-Connecting-IP"):
+            val = request.headers.get(header)
+            if val:
+                val = val.strip()
+                try:
+                    ipaddress.ip_address(val)
+                    return val
+                except ValueError:
+                    pass
 
     # 2. X-Forwarded-For: <client>, <proxy1>, <proxy2>...
     xff = request.headers.get("X-Forwarded-For")
@@ -157,7 +158,10 @@ def record_event(db: Session, key: str, scope: str, timestamp: Optional[float] =
         try:
             cleanup_old_events(db)
         except Exception:
-            pass
+            try:
+                db.rollback()
+            except Exception:
+                pass
 
     return event
 
@@ -205,8 +209,8 @@ def cleanup_old_events(
     return deleted
 
 
-# Precomputed constant bcrypt hash for timing-attack / user-enumeration mitigation
-DUMMY_BCRYPT_HASH = "$2b$12$e8w.K2K6QeMv/e1hZq6j4.l8jFhU1h.f7b8m9m4.8eGgY4c5d6e7"
+# Precomputed valid 60-char bcrypt hash (cost 12) for constant-time user-enumeration mitigation
+DUMMY_BCRYPT_HASH = "$2b$12$PRmZq0jv9t5mKeiNZETucO/GJ7FBsrE.KcKzSqvPTd0V/mKlv7Ahy"
 
 
 def handle_login_attempt(

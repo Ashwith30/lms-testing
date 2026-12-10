@@ -111,6 +111,7 @@ export const InstitutionStudents = () => {
       setRegEmail('');
       setRegStudentId('');
       setRegDept('');
+      setRegPassword('');
       loadData();
     } catch (err: any) {
       toast(err.message || 'Failed to register student', 'error');

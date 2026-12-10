@@ -27,6 +27,7 @@ export const ScheduleTest = () => {
   
   // Schedule state
   const [date, setDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [startTime, setStartTime] = useState('');
   const [endTime, setEndTime] = useState('');
   const [assignedTo, setAssignedTo] = useState('all');
@@ -58,6 +59,11 @@ export const ScheduleTest = () => {
             const mm = String(sDate.getMonth() + 1).padStart(2, '0');
             const dd = String(sDate.getDate()).padStart(2, '0');
             setDate(`${yyyy}-${mm}-${dd}`);
+
+            const eyyyy = eDate.getFullYear();
+            const emm = String(eDate.getMonth() + 1).padStart(2, '0');
+            const edd = String(eDate.getDate()).padStart(2, '0');
+            setEndDate(`${eyyyy}-${emm}-${edd}`);
 
             const startHH = String(sDate.getHours()).padStart(2, '0');
             const startMM = String(sDate.getMinutes()).padStart(2, '0');
@@ -101,22 +107,34 @@ export const ScheduleTest = () => {
 
   const handleQuickDuration = (extraMinutes: number) => {
     if (!startTime) return;
-    const [h, m] = startTime.split(':').map(Number);
-    const startMins = h * 60 + m;
-    const endMins = (startMins + extraMinutes) % (24 * 60);
-    const endH = String(Math.floor(endMins / 60)).padStart(2, '0');
-    const endM = String(endMins % 60).padStart(2, '0');
+    const baseDate = date || new Date().toISOString().slice(0, 10);
+    if (!date) setDate(baseDate);
+    const startDt = new Date(`${baseDate}T${startTime}`);
+    if (Number.isNaN(startDt.getTime())) return;
+    const endDt = new Date(startDt.getTime() + extraMinutes * 60000);
+    const eyyyy = endDt.getFullYear();
+    const emm = String(endDt.getMonth() + 1).padStart(2, '0');
+    const edd = String(endDt.getDate()).padStart(2, '0');
+    const endH = String(endDt.getHours()).padStart(2, '0');
+    const endM = String(endDt.getMinutes()).padStart(2, '0');
+    setEndDate(`${eyyyy}-${emm}-${edd}`);
     setEndTime(`${endH}:${endM}`);
   };
 
   const handleSaveSchedule = async () => {
+    const resolvedEndDate = endDate || date;
     if (!selectedTestId || !date || !startTime || !endTime) {
       toast('Please fill all required fields', 'error');
       return;
     }
 
+    if (assignedTo === 'custom' && !customBatch.trim()) {
+      toast('Please enter a custom batch name', 'error');
+      return;
+    }
+
     const startDateTime = new Date(`${date}T${startTime}`);
-    const endDateTime = new Date(`${date}T${endTime}`);
+    const endDateTime = new Date(`${resolvedEndDate}T${endTime}`);
     
     if (endDateTime <= startDateTime) {
       toast('End time must be after start time', 'error');
@@ -220,12 +238,26 @@ export const ScheduleTest = () => {
             </div>
           )}
 
-          <Input 
-            type="date"
-            label="Session Date" 
-            value={date}
-            onChange={e => setDate(e.target.value)}
-          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+            <Input 
+              type="date"
+              label="Start Date" 
+              value={date}
+              onChange={e => {
+                const nextDate = e.target.value;
+                setDate(nextDate);
+                if (!endDate || endDate < nextDate) {
+                  setEndDate(nextDate);
+                }
+              }}
+            />
+            <Input 
+              type="date"
+              label="End Date" 
+              value={endDate || date}
+              onChange={e => setEndDate(e.target.value)}
+            />
+          </div>
 
           <div className="space-y-2">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">

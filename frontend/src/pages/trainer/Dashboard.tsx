@@ -92,7 +92,7 @@ export const TrainerDashboard = () => {
       icon: Play,
       accent: 'bg-amber-50 text-amber-600',
       border: 'hover:border-amber-300',
-      link: '/trainer/schedule'
+      link: '/trainer/tests/schedule'
     },
     {
       title: 'Enrolled Students',
@@ -312,7 +312,7 @@ export const TrainerDashboard = () => {
 
             <div className="grid grid-cols-2 gap-2.5">
               <button
-                onClick={() => navigate('/trainer/question-banks')}
+                onClick={() => navigate('/trainer/question-bank')}
                 className="p-3 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 rounded-xl border border-slate-100 text-left transition-all group"
               >
                 <Database className="w-4 h-4 text-blue-600 mb-1.5 group-hover:scale-110 transition-transform" />
@@ -321,7 +321,7 @@ export const TrainerDashboard = () => {
               </button>
 
               <button
-                onClick={() => navigate('/trainer/upload-questions')}
+                onClick={() => navigate('/trainer/question-bank/upload')}
                 className="p-3 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 rounded-xl border border-slate-100 text-left transition-all group"
               >
                 <UploadCloud className="w-4 h-4 text-emerald-600 mb-1.5 group-hover:scale-110 transition-transform" />

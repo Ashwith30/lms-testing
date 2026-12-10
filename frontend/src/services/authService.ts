@@ -2,11 +2,16 @@ import { User } from '../types';
 import { api } from './api';
 
 export const authService = {
-  login: async (identifier: string, password: string): Promise<User | null> => {
+  login: async (identifier: string, password: string, expectedRole?: User['role']): Promise<User | null> => {
     try {
       const response = await api.post('/auth/login', { identifier, password });
       const data = response.data;
       if (data.token && data.user) {
+        if (expectedRole && data.user.role !== expectedRole) {
+          localStorage.removeItem('lms_token');
+          localStorage.removeItem('lms_current_user');
+          return data.user;
+        }
         localStorage.setItem('lms_token', data.token);
         localStorage.setItem('lms_current_user', data.user.id);
         return data.user;
@@ -24,9 +29,12 @@ export const authService = {
     try {
       const response = await api.get(`/users/${userId}`);
       return response.data;
-    } catch (e) {
-      localStorage.removeItem('lms_current_user');
-      localStorage.removeItem('lms_token');
+    } catch (e: any) {
+      const status = e?.response?.status;
+      if (status === 401 || status === 403 || status === 404) {
+        localStorage.removeItem('lms_current_user');
+        localStorage.removeItem('lms_token');
+      }
       return null;
     }
   },

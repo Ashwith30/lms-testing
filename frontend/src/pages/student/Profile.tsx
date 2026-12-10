@@ -46,10 +46,8 @@ export const StudentProfile = () => {
     try {
       const updates: any = {
         name: name.trim(),
+        phoneNumber: phoneNumber.trim(),
       };
-      if (phoneNumber.trim()) {
-        updates.phoneNumber = phoneNumber.trim();
-      }
 
       const res = await api.put(`/users/${user.id}`, updates);
       login(res.data);

@@ -14,8 +14,10 @@ export const InstitutionLogin = () => {
   const { toast } = useToast();
   const navigate = useNavigate();
 
-  const [email, setEmail] = useState('institution@lms.com');
-  const [password, setPassword] = useState('institution123');
+  const showDemoLogin = import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO_LOGIN === 'true';
+
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
   const fillDemo = () => {
@@ -33,9 +35,10 @@ export const InstitutionLogin = () => {
 
     setIsLoading(true);
     try {
-      const loggedUser = await authService.login(email, password);
+      const loggedUser = await authService.login(email, password, 'institution');
       if (loggedUser) {
         if (loggedUser.role !== 'institution') {
+          authService.logout();
           toast('Authorized institution administrators only', 'error');
           return;
         }
@@ -104,26 +107,30 @@ export const InstitutionLogin = () => {
 
           <div className="flex items-center justify-between mb-2">
             <h1 className="text-[28px] font-bold text-slate-900 tracking-tight">Institution portal</h1>
-            <button
-              type="button"
-              onClick={fillDemo}
-              className="flex items-center gap-1.5 text-[12px] font-semibold text-blue-600 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-3 py-1.5 rounded-lg transition-colors"
-              title="Auto-fill demo institution credentials"
-            >
-              <Sparkles className="h-3.5 w-3.5 text-blue-500" />
-              <span>Fill Demo</span>
-            </button>
+            {showDemoLogin && (
+              <button
+                type="button"
+                onClick={fillDemo}
+                className="flex items-center gap-1.5 text-[12px] font-semibold text-blue-600 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-3 py-1.5 rounded-lg transition-colors"
+                title="Auto-fill demo institution credentials"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-blue-500" />
+                <span>Fill Demo</span>
+              </button>
+            )}
           </div>
           <p className="text-[15px] text-slate-400 mb-6 leading-relaxed">Sign in to manage your college or university.</p>
 
-          {/* Demo credential callout */}
-          <div className="mb-6 p-3 bg-blue-50/70 border border-blue-100 rounded-xl flex items-center justify-between text-xs">
-            <div>
-              <span className="font-semibold text-blue-900">Demo Login:</span>{' '}
-              <code className="text-blue-700 bg-white px-1.5 py-0.5 rounded border border-blue-200">institution@lms.com</code>
+          {/* Demo credential callout (development / demo mode only) */}
+          {showDemoLogin && (
+            <div className="mb-6 p-3 bg-blue-50/70 border border-blue-100 rounded-xl flex items-center justify-between text-xs">
+              <div>
+                <span className="font-semibold text-blue-900">Demo Login:</span>{' '}
+                <code className="text-blue-700 bg-white px-1.5 py-0.5 rounded border border-blue-200">institution@lms.com</code>
+              </div>
+              <code className="text-blue-700 bg-white px-1.5 py-0.5 rounded border border-blue-200">institution123</code>
             </div>
-            <code className="text-blue-700 bg-white px-1.5 py-0.5 rounded border border-blue-200">institution123</code>
-          </div>
+          )}
 
           <form className="space-y-4" onSubmit={handleSubmit}>
             <Input

@@ -16,6 +16,16 @@ const TYPE_META: Record<Material['type'], { icon: React.ElementType; color: stri
   note:  { icon: StickyNote, color: 'text-amber-600',  bg: 'bg-amber-50',  label: 'Note' },
 };
 
+const isSafeExternalUrl = (url?: string): boolean => {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+};
+
 export const StudentMaterials = () => {
   const { user } = useAuth();
   const [materials, setMaterials] = useState<Material[]>([]);
@@ -38,7 +48,15 @@ export const StudentMaterials = () => {
     fetchMaterials();
   }, [user]);
 
-  const byType = (type: Material['type']) => materials.filter(m => m.type === type);
+  const normalizeType = (t?: string): Material['type'] => {
+    const lower = (t || 'pdf').trim().toLowerCase();
+    if (lower === 'pdf' || lower === 'video' || lower === 'link' || lower === 'note') {
+      return lower;
+    }
+    return 'link';
+  };
+
+  const byType = (type: Material['type']) => materials.filter(m => normalizeType(m.type) === type);
 
   return (
     <div className="space-y-8">
@@ -91,7 +109,7 @@ export const StudentMaterials = () => {
                           </div>
                           <div className="flex-1 min-w-0">
                             <h3 className="font-semibold text-slate-900 text-sm leading-snug">{mat.title}</h3>
-                            {mat.description && (
+                            {mat.description && !(normalizeType(mat.type) === 'note' && mat.content === mat.description) && (
                               <p className="text-xs text-slate-500 mt-1 line-clamp-2">{mat.description}</p>
                             )}
                             <p className="text-xs text-slate-400 mt-1">
@@ -102,12 +120,12 @@ export const StudentMaterials = () => {
                           </div>
                         </div>
 
-                        {mat.type === 'note' && mat.content ? (
+                        {normalizeType(mat.type) === 'note' && (mat.content || mat.description) ? (
                           <div className="mt-3">
                             <div className={`text-xs text-slate-700 bg-amber-50 rounded-lg p-3 leading-relaxed whitespace-pre-wrap ${
                               expandedNote === mat.id ? '' : 'line-clamp-3'
                             }`}>
-                              {mat.content}
+                              {mat.content || mat.description}
                             </div>
                             <button
                               onClick={() => setExpandedNote(expandedNote === mat.id ? null : mat.id)}
@@ -117,11 +135,11 @@ export const StudentMaterials = () => {
                               <ChevronRight className={`h-3 w-3 transition-transform ${expandedNote === mat.id ? 'rotate-90' : ''}`} />
                             </button>
                           </div>
-                        ) : mat.url ? (
+                        ) : isSafeExternalUrl(mat.url) ? (
                           <a href={mat.url} target="_blank" rel="noopener noreferrer" className="mt-3 block">
                             <Button variant="outline" size="sm" className="w-full text-xs group-hover:border-blue-300 group-hover:text-blue-600 transition-colors">
                               <ExternalLink className="mr-1.5 h-3.5 w-3.5" />
-                              {mat.type === 'pdf' ? 'Open Document' : mat.type === 'video' ? 'Watch Video' : 'Open Link'}
+                              {normalizeType(mat.type) === 'pdf' ? 'Open Document' : normalizeType(mat.type) === 'video' ? 'Watch Video' : 'Open Link'}
                             </Button>
                           </a>
                         ) : null}

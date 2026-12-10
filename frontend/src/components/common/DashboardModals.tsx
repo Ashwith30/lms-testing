@@ -44,18 +44,28 @@ export const BaseModal: React.FC<BaseModalProps> = ({
       document.documentElement.style.overflow = 'hidden';
       if (mainEl) mainEl.style.overflow = 'hidden';
 
+      const handleKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          onClose();
+        }
+      };
+      document.addEventListener('keydown', handleKeyDown);
+
       return () => {
+        document.removeEventListener('keydown', handleKeyDown);
         document.body.style.overflow = originalBodyOverflow;
         document.documentElement.style.overflow = originalHtmlOverflow;
         if (mainEl) mainEl.style.overflow = originalMainOverflow;
       };
     }
-  }, [isOpen]);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
   const modalContent = (
     <div
+      role="dialog"
+      aria-modal="true"
       className="fixed inset-0 z-[99999] flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-md animate-fade overflow-y-auto select-none"
       onClick={onClose}
       onWheel={(e) => e.stopPropagation()}
@@ -1867,9 +1877,10 @@ export const SendBatchNotificationModal: React.FC<SendBatchNotificationModalProp
   React.useEffect(() => {
     if (isOpen) {
       notificationService.getBatches().then((bList) => {
-        const unique = Array.from(new Set(['All Batches', ...bList]));
+        const extra = initialBatch && initialBatch !== 'all' ? [initialBatch] : [];
+        const unique = Array.from(new Set(['All Batches', ...bList, ...extra]));
         setBatches(unique);
-        if (initialBatch && !unique.includes(initialBatch)) {
+        if (initialBatch && initialBatch !== 'all') {
           setSelectedBatch(initialBatch);
         }
       }).catch(() => { });
@@ -1941,7 +1952,7 @@ export const SendBatchNotificationModal: React.FC<SendBatchNotificationModalProp
       onClose={onClose}
       title="Broadcast Batch Notification"
       subtitle="Deliver targeted announcements, urgent alerts, or schedule updates to specific student cohorts"
-      icon={<Bell className="h-5 w-5 text-blue-600" />}
+      icon={<Bell className="h-5 w-5 text-white" />}
       maxWidth="max-w-2xl"
     >
       <form onSubmit={handleSubmit} className="space-y-4 max-h-[75vh] overflow-y-auto px-1">

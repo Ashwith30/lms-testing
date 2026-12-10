@@ -70,6 +70,8 @@ export const TestAttempt = () => {
   const missingFaceStreakRef = useRef(0);
   const multipleFaceStreakRef = useRef(0);
   const phoneStreakRef = useRef(0);
+  const isDetectingRef = useRef(false);
+  const lastGlobalViolationTimeRef = useRef(0);
 
   // Fullscreen tracking refs
   const hasEnteredFullscreenRef = useRef(false);
@@ -83,6 +85,11 @@ export const TestAttempt = () => {
   violationLogsRef.current = violationLogs;
   const attemptRef = useRef(attempt);
   attemptRef.current = attempt;
+  const testRef = useRef(test);
+  testRef.current = test;
+  const maxViolationsRef = useRef(maxViolations);
+  maxViolationsRef.current = maxViolations;
+  const handleAutoSubmitRef = useRef<(customLogs?: ViolationLog[], customViolations?: number) => Promise<void>>(async () => {});
 
   // Dedicated media stream track cleanup helper
   const stopAllMediaTracks = useCallback(() => {
@@ -104,8 +111,8 @@ export const TestAttempt = () => {
     setCameraActive(false);
   }, []);
 
-  // Safe Fullscreen helpers
-  const enterFullscreenSafe = async () => {
+  // Safe Fullscreen helpers (returns true on success, false if blocked by browser gesture rules)
+  const enterFullscreenSafe = async (): Promise<boolean> => {
     try {
       const el = document.documentElement;
       if (el.requestFullscreen) {
@@ -120,8 +127,10 @@ export const TestAttempt = () => {
       setIsFullscreen(true);
       hasEnteredFullscreenRef.current = true;
       setShowFullscreenModal(false);
+      return true;
     } catch (err) {
       console.warn('Fullscreen request could not be fulfilled without user gesture:', err);
+      return false;
     }
   };
 
@@ -165,6 +174,16 @@ export const TestAttempt = () => {
   const registerViolation = useCallback(async (type: ViolationType, reason: string, severity: 'low' | 'medium' | 'high' | 'critical' = 'high') => {
     if (isSubmittingRef.current) return;
 
+    // Prevent triple-strike cascades (e.g. Alt+Tab triggering FULLSCREEN_EXIT + WINDOW_BLUR + TAB_SWITCH simultaneously)
+    const nowMs = Date.now();
+    if (
+      (type === 'FULLSCREEN_EXIT' || type === 'WINDOW_BLUR' || type === 'TAB_SWITCH') &&
+      nowMs - lastGlobalViolationTimeRef.current < 3000
+    ) {
+      return;
+    }
+    lastGlobalViolationTimeRef.current = nowMs;
+
     let snapshotUrl: string | undefined;
     if (videoRef.current) {
       try {
@@ -207,12 +226,14 @@ export const TestAttempt = () => {
       );
     }
 
-    // Violation feedback toast
-    toast(`Security Alert: ${reason} (${newViolationsCount}/${maxViolations} warnings)`, 'error');
+    const currentMaxViolations = maxViolationsRef.current;
 
-    if (newViolationsCount >= maxViolations) {
+    // Violation feedback toast
+    toast(`Security Alert: ${reason} (${newViolationsCount}/${currentMaxViolations} warnings)`, 'error');
+
+    if (newViolationsCount >= currentMaxViolations) {
       toast('Maximum security violations reached. Disqualifying & auto-submitting test.', 'error');
-      handleAutoSubmit(updatedLogs, newViolationsCount);
+      await handleAutoSubmitRef.current(updatedLogs, newViolationsCount);
     }
   }, [toast]);
 
@@ -238,28 +259,55 @@ export const TestAttempt = () => {
 
         const schedule = await testService.getTestSchedule(id, queryScheduleId);
         if (schedule) {
-          const now = new Date().toISOString();
-          if (now < schedule.startTime) {
+          const nowMs = Date.now();
+          const startMs = Date.parse(schedule.startTime);
+          const endMs = Date.parse(schedule.endTime);
+          if (!Number.isNaN(startMs) && nowMs < startMs) {
             throw new Error('This test has not started yet.');
           }
-          if (now > schedule.endTime) {
+          if (!Number.isNaN(endMs) && nowMs > endMs) {
             throw new Error('This test session has already expired.');
           }
         } else {
           throw new Error('This test is not currently scheduled.');
         }
-        
-        const testQuestions = await testService.getExamQuestions(id);
-        const attemptData = await testService.startAttempt(user.id, id, schedule?.id || queryScheduleId);
-        
+
+        const effectiveScheduleId = schedule?.id || queryScheduleId;
+        const attemptData = await testService.startAttempt(user.id, id, effectiveScheduleId);
+
         if (attemptData.status === 'submitted' || attemptData.status === 'auto_submitted') {
-          navigate(`/student/results/${id}`);
+          navigate(`/student/results/${attemptData.id}`);
           return;
         }
 
+        const testQuestions = await testService.getExamQuestions(id, effectiveScheduleId);
+
+        // Restore & merge locally cached offline answers and flush any pending queue
+        const cachedLocalAnswers = syncService.getLocalAnswers(attemptData.id);
+        const mergedAnswers: Record<string, any> = { ...(attemptData.answers || {}) };
+        if (cachedLocalAnswers) {
+          for (const [qId, localAns] of Object.entries(cachedLocalAnswers)) {
+            const serverAns = mergedAnswers[qId];
+            if (!serverAns || (!serverAns.selectedOption && localAns?.selectedOption) || localAns?.status === 'marked') {
+              mergedAnswers[qId] = { ...serverAns, ...localAns };
+            }
+          }
+        }
+        // Mark first question as visited if not already answered/marked
+        if (testQuestions.length > 0) {
+          const firstQId = testQuestions[0].id;
+          const firstStatus = mergedAnswers[firstQId]?.status;
+          if (!firstStatus || firstStatus === 'not_visited') {
+            mergedAnswers[firstQId] = { questionId: firstQId, selectedOption: null, ...mergedAnswers[firstQId], status: 'visited' as const };
+          }
+        }
+        const hydratedAttempt = { ...attemptData, answers: mergedAnswers };
+        syncService.saveAnswerLocal(attemptData.id, mergedAnswers);
+        syncService.flushQueue();
+
         setTest(testData);
         setQuestions(testQuestions);
-        setAttempt(attemptData);
+        setAttempt(hydratedAttempt);
         setViolations(attemptData.violations || 0);
         setViolationLogs(attemptData.violationLogs || []);
 
@@ -303,9 +351,9 @@ export const TestAttempt = () => {
         if (!isMounted || isSubmittingRef.current) return;
         setIsAiReady(true);
 
-        // Run object detection loop every 800ms
+        // Run object detection loop every 800ms with in-flight lock to prevent TFJS pileup
         aiIntervalRef.current = setInterval(async () => {
-          if (!videoRef.current || isSubmittingRef.current) return;
+          if (!videoRef.current || isSubmittingRef.current || isDetectingRef.current) return;
 
           // Make sure stream is playing and attached
           if (videoRef.current.srcObject !== streamRef.current && streamRef.current) {
@@ -315,45 +363,52 @@ export const TestAttempt = () => {
 
           if (videoRef.current.readyState < 2 || videoRef.current.videoWidth === 0) return;
 
-          const res = await detectObjectsInFrame(videoRef.current, model);
-          if (!isMounted || !res.isReady || isSubmittingRef.current) return;
+          isDetectingRef.current = true;
+          try {
+            const res = await detectObjectsInFrame(videoRef.current, model);
+            if (!isMounted || !res.isReady || isSubmittingRef.current) return;
 
-          setPredictions(res.predictions);
-          setLastAnalysisTime(Date.now());
-          setPersonCount(res.personCount);
-          setPhoneDetected(res.phoneDetected);
+            setPredictions(res.predictions);
+            setLastAnalysisTime(Date.now());
+            setPersonCount(res.personCount);
+            setPhoneDetected(res.phoneDetected);
 
-          // Evaluation with confirmation streak to avoid false positives:
-          // A. Missing Face: requires 3 consecutive cycles (~2.4s)
-          if (res.personCount === 0) {
-            missingFaceStreakRef.current += 1;
-            if (missingFaceStreakRef.current === 3) {
-              registerViolationRef.current('FACE_MISSING', 'Face not detected in camera feed (candidate stepped away or looked away)');
+            // Evaluation with confirmation streak + repeat cooldown (fires every 3/2 consecutive misses after reset):
+            // A. Missing Face: requires 4 consecutive cycles (~3.2s)
+            if (res.personCount === 0) {
+              missingFaceStreakRef.current += 1;
+              if (missingFaceStreakRef.current >= 4) {
+                missingFaceStreakRef.current = 0;
+                registerViolationRef.current('FACE_MISSING', 'Face not detected in camera feed (candidate stepped away or looked away)');
+              }
+            } else {
+              missingFaceStreakRef.current = 0;
             }
-          } else {
-            missingFaceStreakRef.current = 0;
-          }
 
-          // B. Multiple Faces: requires 2 consecutive cycles (~1.6s)
-          if (res.personCount > 1) {
-            multipleFaceStreakRef.current += 1;
-            if (multipleFaceStreakRef.current === 2) {
-              registerViolationRef.current('MULTIPLE_FACES', `Multiple people (${res.personCount}) detected in camera feed`);
+            // B. Multiple Faces: requires 3 consecutive cycles (~2.4s)
+            if (res.personCount > 1) {
+              multipleFaceStreakRef.current += 1;
+              if (multipleFaceStreakRef.current >= 3) {
+                multipleFaceStreakRef.current = 0;
+                registerViolationRef.current('MULTIPLE_FACES', `Multiple people (${res.personCount}) detected in camera feed`);
+              }
+            } else {
+              multipleFaceStreakRef.current = 0;
             }
-          } else {
-            multipleFaceStreakRef.current = 0;
-          }
 
-          // C. Mobile Phone: requires 2 consecutive cycles
-          if (res.phoneDetected) {
-            phoneStreakRef.current += 1;
-            if (phoneStreakRef.current === 2) {
-              registerViolationRef.current('PHONE_DETECTED', 'Mobile phone detected in camera view');
+            // C. Mobile Phone: requires 2 consecutive cycles (~1.6s)
+            if (res.phoneDetected) {
+              phoneStreakRef.current += 1;
+              if (phoneStreakRef.current >= 2) {
+                phoneStreakRef.current = 0;
+                registerViolationRef.current('PHONE_DETECTED', 'Mobile phone detected in camera view');
+              }
+            } else {
+              phoneStreakRef.current = 0;
             }
-          } else {
-            phoneStreakRef.current = 0;
+          } finally {
+            isDetectingRef.current = false;
           }
-
         }, 800);
 
       } catch (err) {
@@ -396,7 +451,7 @@ export const TestAttempt = () => {
       // If time was genuinely already expired from a previous session
       if (!isSubmittingRef.current) {
         toast('Time is up! Submitting your assessment...', 'info');
-        handleAutoSubmit();
+        handleAutoSubmitRef.current();
       }
       return;
     }
@@ -407,12 +462,12 @@ export const TestAttempt = () => {
       
       if (remaining <= 0 && !isSubmittingRef.current) {
         toast('Time is up! Submitting your assessment...', 'info');
-        handleAutoSubmit();
+        handleAutoSubmitRef.current();
       }
     }, 1000);
     
     return () => clearInterval(interval);
-  }, [attempt, test]);
+  }, [attempt?.id, attempt?.status, attempt?.startedAt, attempt?.expiresAt, test?.settings?.duration, toast]);
 
   // 6. Fullscreen lockdown & re-entry manager
   useEffect(() => {
@@ -434,8 +489,10 @@ export const TestAttempt = () => {
         setShowFullscreenModal(false);
       } else {
         // Try auto requesting fullscreen; if blocked without user gesture, show modal cleanly
-        enterFullscreenSafe().catch(() => {
-          setShowFullscreenModal(true);
+        enterFullscreenSafe().then((ok) => {
+          if (!ok) {
+            setShowFullscreenModal(true);
+          }
         });
       }
     }
@@ -469,20 +526,20 @@ export const TestAttempt = () => {
       document.removeEventListener('mozfullscreenchange', handleFullscreenChange);
       document.removeEventListener('MSFullscreenChange', handleFullscreenChange);
     };
-  }, [test?.settings?.fullscreenRequired]);
+  }, [test?.settings?.fullscreenRequired, isTouchDevice]);
 
   const handleReEnterFullscreen = async () => {
     await enterFullscreenSafe();
   };
 
-  // 7. Answer Selection & Direct Online Sync
-  const handleAnswerSelect = (option: 'A'|'B'|'C'|'D') => {
+  // 7. Answer Selection, Clearing & Direct Online Sync
+  const handleAnswerSelect = (option: string) => {
     if (!attempt || !questions[currentIdx]) return;
     
     const qId = questions[currentIdx].id;
     const newAnswers = {
       ...attempt.answers,
-      [qId]: { ...attempt.answers[qId], selectedOption: option, status: 'answered' as const }
+      [qId]: { ...attempt.answers[qId], questionId: qId, selectedOption: option as any, status: 'answered' as const }
     };
     
     setAttempt({ ...attempt, answers: newAnswers });
@@ -495,6 +552,30 @@ export const TestAttempt = () => {
       qId,
       option,
       'answered',
+      violations,
+      violationLogs,
+      summary
+    );
+  };
+
+  const handleClearResponse = () => {
+    if (!attempt || !questions[currentIdx]) return;
+    const qId = questions[currentIdx].id;
+    const isMarked = attempt.answers[qId]?.status === 'marked';
+    const nextStatus = isMarked ? 'marked' : 'visited';
+    const newAnswers = {
+      ...attempt.answers,
+      [qId]: { ...attempt.answers[qId], questionId: qId, selectedOption: null, status: nextStatus as any }
+    };
+    setAttempt({ ...attempt, answers: newAnswers });
+    syncService.saveAnswerLocal(attempt.id, newAnswers);
+
+    const summary = calculateProctoringSummary(violationLogs);
+    syncService.syncAnswerDirect(
+      attempt.id,
+      qId,
+      null,
+      nextStatus,
       violations,
       violationLogs,
       summary
@@ -529,16 +610,20 @@ export const TestAttempt = () => {
 
   const navigateQuestion = (index: number) => {
     if (index >= 0 && index < questions.length) {
+      if (index < currentIdx && test && !test.settings?.allowBackNavigation) {
+        toast('Back navigation is disabled for this assessment.', 'info');
+        return;
+      }
       setCurrentIdx(index);
       
       // Mark as visited if not answered/marked
       if (attempt) {
         const qId = questions[index].id;
         const currentStatus = attempt.answers[qId]?.status;
-        if (currentStatus === 'not_visited') {
+        if (!currentStatus || currentStatus === 'not_visited') {
           const newAnswers = {
             ...attempt.answers,
-            [qId]: { ...attempt.answers[qId], status: 'visited' as const }
+            [qId]: { questionId: qId, selectedOption: null, ...attempt.answers[qId], status: 'visited' as const }
           };
           setAttempt({ ...attempt, answers: newAnswers });
           syncService.saveAnswerLocal(attempt.id, newAnswers);
@@ -560,10 +645,11 @@ export const TestAttempt = () => {
 
   // 8. Auto-submit & Normal Submit Flow
   const handleAutoSubmit = async (customLogs?: ViolationLog[], customViolations?: number) => {
-    if (!attempt || isSubmittingRef.current) return;
+    const activeAttempt = attemptRef.current;
+    const activeTest = testRef.current;
+    if (!activeAttempt || isSubmittingRef.current) return;
     setIsSubmitting(true);
     isSubmittingRef.current = true;
-    stopAllMediaTracks();
 
     try {
       const logsToSave = customLogs || violationLogsRef.current;
@@ -571,22 +657,26 @@ export const TestAttempt = () => {
       const summary = calculateProctoringSummary(logsToSave);
 
       await testService.submitAttempt(
-        attempt.id,
+        activeAttempt.id,
         true,
-        attempt.answers,
+        activeAttempt.answers,
         countToSave,
         logsToSave,
         summary
       );
 
-      syncService.clearLocalAttempt(attempt.id);
+      stopAllMediaTracks();
+      syncService.clearLocalAttempt(activeAttempt.id);
       await exitFullscreenSafe();
-      navigate(`/student/results/${test?.id}`);
-    } catch (e) {
+      navigate(`/student/results/${activeAttempt.id}`);
+    } catch (e: any) {
+      console.error('Auto-submit failed:', e);
+      toast(e?.response?.data?.detail || e?.message || 'Failed to auto-submit assessment. Please click Submit manually.', 'error');
       setIsSubmitting(false);
       isSubmittingRef.current = false;
     }
   };
+  handleAutoSubmitRef.current = handleAutoSubmit;
 
   const handleSubmitClick = () => {
     if (!attempt || isSubmitting) return;
@@ -594,26 +684,31 @@ export const TestAttempt = () => {
   };
 
   const handleConfirmFinalSubmit = async () => {
-    if (!attempt || isSubmittingRef.current) return;
+    const activeAttempt = attemptRef.current;
+    if (!activeAttempt || isSubmittingRef.current) return;
     setIsSubmitting(true);
     isSubmittingRef.current = true;
-    stopAllMediaTracks();
 
     try {
-      const summary = calculateProctoringSummary(violationLogs);
+      const logsToSave = violationLogsRef.current;
+      const countToSave = violationsRef.current;
+      const summary = calculateProctoringSummary(logsToSave);
       await testService.submitAttempt(
-        attempt.id,
+        activeAttempt.id,
         false,
-        attempt.answers,
-        violations,
-        violationLogs,
+        activeAttempt.answers,
+        countToSave,
+        logsToSave,
         summary
       );
 
-      syncService.clearLocalAttempt(attempt.id);
+      stopAllMediaTracks();
+      syncService.clearLocalAttempt(activeAttempt.id);
       await exitFullscreenSafe();
-      navigate(`/student/results/${test?.id}`);
-    } catch (e) {
+      navigate(`/student/results/${activeAttempt.id}`);
+    } catch (e: any) {
+      console.error('Final submit failed:', e);
+      toast(e?.response?.data?.detail || e?.message || 'Failed to submit assessment. Please try again.', 'error');
       setIsSubmitting(false);
       isSubmittingRef.current = false;
     }
@@ -745,12 +840,25 @@ export const TestAttempt = () => {
               <span className="text-sm font-medium text-slate-500">Marks: {currentQ.marks}</span>
             </div>
 
-            <h2 className="text-base sm:text-xl font-medium text-slate-900 mb-4 sm:mb-8 whitespace-pre-wrap leading-relaxed">
+            <h2 className="text-base sm:text-xl font-medium text-slate-900 mb-4 sm:mb-6 whitespace-pre-wrap leading-relaxed">
               {currentQ.question}
             </h2>
 
+            {(currentQ as any).mediaUrl && (
+              <div className="mb-6">
+                <img
+                  src={(currentQ as any).mediaUrl}
+                  alt="Question illustration"
+                  className="max-h-72 rounded-xl border border-slate-200 object-contain bg-slate-50"
+                />
+              </div>
+            )}
+
             <div className="space-y-3 sm:space-y-4">
-              {['A', 'B', 'C', 'D'].map((opt) => (
+              {(Object.keys(currentQ.options || {}).length > 0
+                ? Object.keys(currentQ.options).filter((k) => currentQ.options[k as keyof typeof currentQ.options] !== undefined && currentQ.options[k as keyof typeof currentQ.options] !== '')
+                : ['A', 'B', 'C', 'D']
+              ).map((opt) => (
                 <label 
                   key={opt} 
                   className={`flex items-center p-3 sm:p-4 rounded-xl border-2 cursor-pointer transition-all ${
@@ -764,7 +872,7 @@ export const TestAttempt = () => {
                     name={`q-${currentQ.id}`}
                     className="h-5 w-5 text-blue-600 border-slate-300 focus:ring-blue-500 cursor-pointer"
                     checked={currentAnswer?.selectedOption === opt}
-                    onChange={() => handleAnswerSelect(opt as any)}
+                    onChange={() => handleAnswerSelect(opt)}
                   />
                   <div className="ml-4 flex-1">
                     <span className="font-semibold text-slate-900 mr-2">{opt}.</span>
@@ -786,19 +894,36 @@ export const TestAttempt = () => {
             </Button>
 
             <div className="flex gap-2 sm:gap-3">
+              {currentAnswer?.selectedOption && (
+                <Button variant="outline" onClick={handleClearResponse} className="flex-1 sm:flex-none text-xs sm:text-sm">
+                  Clear
+                </Button>
+              )}
               <Button variant="secondary" onClick={handleMarkReview} className="flex-1 sm:flex-none text-xs sm:text-sm">
                 <Bookmark className={`mr-1 sm:mr-2 h-4 w-4 ${currentAnswer?.status === 'marked' ? 'fill-current text-amber-600' : ''}`} /> 
                 {currentAnswer?.status === 'marked' ? 'Unmark' : 'Review'}
               </Button>
-              <Button onClick={() => navigateQuestion(currentIdx + 1)} className="flex-1 sm:flex-none bg-blue-600 hover:bg-blue-700 font-bold text-xs sm:text-sm">
-                {currentIdx === questions.length - 1 ? 'Save' : 'Next'} <ChevronRight className="ml-1 sm:ml-2 h-4 w-4" />
+              <Button
+                onClick={() =>
+                  currentIdx === questions.length - 1
+                    ? handleSubmitClick()
+                    : navigateQuestion(currentIdx + 1)
+                }
+                className="flex-1 sm:flex-none bg-blue-600 hover:bg-blue-700 font-bold text-xs sm:text-sm"
+              >
+                {currentIdx === questions.length - 1 ? 'Review & Submit' : 'Next'} <ChevronRight className="ml-1 sm:ml-2 h-4 w-4" />
               </Button>
             </div>
           </div>
         </div>
 
-        {/* Right Side: Palette + Live AI Proctoring Feed */}
-        <div className={`${showRightPanel ? 'fixed inset-0 z-30 bg-black/40 lg:static lg:bg-transparent' : 'hidden lg:block'}`}
+        {/* Right Side: Palette + Live AI Proctoring Feed (never use display:none on mobile so webcam decoding never pauses) */}
+        <div
+          className={`${
+            showRightPanel
+              ? 'fixed inset-0 z-30 bg-black/40 lg:static lg:bg-transparent'
+              : 'fixed -right-[400px] top-0 bottom-0 w-80 opacity-0 pointer-events-none lg:static lg:opacity-100 lg:pointer-events-auto lg:w-80'
+          }`}
           onClick={(e) => { if (e.target === e.currentTarget) setShowRightPanel(false); }}
         >
           <div className={`${showRightPanel ? 'absolute right-0 top-0 bottom-0 w-[300px] sm:w-80 max-w-[85vw]' : 'w-80'} bg-slate-50 shrink-0 flex flex-col overflow-y-auto border-l border-slate-200 h-full`}>

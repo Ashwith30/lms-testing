@@ -1,4 +1,5 @@
 import base64
+import datetime
 import json
 import threading
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
@@ -23,6 +24,142 @@ import rate_limiter
 import storage_service
 
 attempt_creation_lock = threading.Lock()
+
+SYNC_EXPIRY_GRACE_SECONDS = 30
+SUBMIT_EXPIRY_GRACE_SECONDS = 60
+MAX_VIOLATION_LOGS_STORED = 200
+
+
+def _get_allowed_question_ids_for_test(test_id: Optional[str], db: Session) -> Optional[set]:
+    if not test_id:
+        return None
+    rows = db.query(models.TestQuestion.questionId).filter(
+        models.TestQuestion.testId == test_id
+    ).all()
+    return {r[0] for r in rows}
+
+
+def _validate_question_belongs_to_attempt(att: models.Attempt, qid: str, db: Session) -> None:
+    test_id = att.schedule.testId if att.schedule else None
+    allowed_qids = _get_allowed_question_ids_for_test(test_id, db)
+    if allowed_qids is not None and qid not in allowed_qids:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Question '{qid}' does not belong to this assessment."
+        )
+
+
+def _is_attempt_expired(att: models.Attempt, grace_seconds: int = 0) -> bool:
+    now_dt = datetime.datetime.now(datetime.timezone.utc)
+    exp_dt = models.parse_utc_iso(att.expiresAt)
+    sched_end_dt = models.parse_utc_iso(att.schedule.endTime) if (att.schedule and att.schedule.endTime) else None
+
+    effective_end = None
+    if exp_dt and sched_end_dt:
+        effective_end = min(exp_dt, sched_end_dt)
+    else:
+        effective_end = exp_dt or sched_end_dt
+
+    if not effective_end:
+        return False
+    return now_dt > (effective_end + datetime.timedelta(seconds=grace_seconds))
+
+
+def _merge_violation_logs(existing_json: Optional[str], incoming_logs: Optional[list]) -> list:
+    """Append-only violation log merge so students can never erase previously recorded proctoring evidence."""
+    existing: list = []
+    if existing_json:
+        try:
+            parsed = json.loads(existing_json)
+            if isinstance(parsed, list):
+                existing = [item for item in parsed if isinstance(item, dict)]
+        except Exception:
+            existing = []
+
+    if not incoming_logs or not isinstance(incoming_logs, list):
+        return existing
+
+    index_by_key = {}
+    for idx, entry in enumerate(existing):
+        key = entry.get("id") or (entry.get("timestamp"), entry.get("type"), entry.get("reason"))
+        index_by_key[key] = idx
+
+    for raw in incoming_logs:
+        if not isinstance(raw, dict):
+            continue
+        key = raw.get("id") or (raw.get("timestamp"), raw.get("type"), raw.get("reason"))
+        if key in index_by_key:
+            existing_entry = existing[index_by_key[key]]
+            # Allow upgrading a buffered base64 snapshotUrl to an offloaded relative server URL
+            existing_url = existing_entry.get("snapshotUrl")
+            new_url = raw.get("snapshotUrl")
+            if (
+                isinstance(new_url, str)
+                and new_url.startswith("/api/attempts/")
+                and (not existing_url or (isinstance(existing_url, str) and existing_url.startswith("data:")))
+            ):
+                existing_entry["snapshotUrl"] = new_url
+            continue
+
+        if len(existing) < MAX_VIOLATION_LOGS_STORED:
+            existing.append(dict(raw))
+            index_by_key[key] = len(existing) - 1
+
+    return existing
+
+
+def _compute_proctoring_summary(merged_logs: list, total_violations: int, auto_submitted_violation: bool = False) -> dict:
+    """Compute canonical proctoring summary server-side so students cannot forge trustScore or zero out counts."""
+    tab_switches = 0
+    fullscreen_exits = 0
+    face_missing = 0
+    multiple_faces = 0
+    phone_detected = 0
+
+    for log in merged_logs:
+        ltype = str(log.get("type") or "").upper()
+        if ltype in ("TAB_SWITCH", "WINDOW_BLUR"):
+            tab_switches += 1
+        elif ltype == "FULLSCREEN_EXIT":
+            fullscreen_exits += 1
+        elif ltype == "FACE_MISSING":
+            face_missing += 1
+        elif ltype == "MULTIPLE_FACES":
+            multiple_faces += 1
+        elif ltype == "PHONE_DETECTED":
+            phone_detected += 1
+
+    effective_total = max(int(total_violations or 0), len(merged_logs))
+    deduction = (
+        tab_switches * 12
+        + fullscreen_exits * 15
+        + face_missing * 10
+        + multiple_faces * 20
+        + phone_detected * 25
+    )
+    unclassified = max(0, effective_total - (tab_switches + fullscreen_exits + face_missing + multiple_faces + phone_detected))
+    deduction += unclassified * 10
+
+    trust_score = max(0, min(100, 100 - deduction))
+    if trust_score >= 80:
+        risk_level = "LOW"
+    elif trust_score >= 50:
+        risk_level = "MEDIUM"
+    else:
+        risk_level = "HIGH"
+
+    return {
+        "totalViolations": effective_total,
+        "tabSwitches": tab_switches,
+        "fullscreenExits": fullscreen_exits,
+        "faceMissingCount": face_missing,
+        "multipleFacesCount": multiple_faces,
+        "phoneDetectedCount": phone_detected,
+        "trustScore": trust_score,
+        "riskLevel": risk_level,
+        "autoSubmittedDueToViolation": bool(auto_submitted_violation),
+    }
+
 
 router = APIRouter(prefix="/api/attempts", tags=["attempts"])
 
@@ -229,14 +366,22 @@ def create_attempt(
                 models.Attempt.status == "in_progress"
             ).first()
             if in_prog:
+                if _is_attempt_expired(in_prog):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Your active attempt has expired. Please submit or contact your trainer."
+                    )
                 return in_prog
 
-            if now < sched.startTime:
+            now_dt = datetime.datetime.now(datetime.timezone.utc)
+            sched_start_dt = models.parse_utc_iso(sched.startTime)
+            sched_end_dt = models.parse_utc_iso(sched.endTime)
+            if (sched_start_dt and now_dt < sched_start_dt) or (not sched_start_dt and now < sched.startTime):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Scheduled test has not started yet."
                 )
-            if now > sched.endTime:
+            if (sched_end_dt and now_dt > sched_end_dt) or (not sched_end_dt and now > sched.endTime):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Scheduled test has already ended."
@@ -258,11 +403,11 @@ def create_attempt(
                     detail="Student is not assigned to this scheduled test session."
                 )
 
-            # Check attempt limits against completed attempts
+            # Check attempt limits against completed & terminated attempts
             submitted_count = db.query(models.Attempt).filter(
                 models.Attempt.studentId == st_id,
                 models.Attempt.scheduleId == schedule_id,
-                models.Attempt.status.in_(["submitted", "auto_submitted", "completed"])
+                models.Attempt.status.in_(["submitted", "auto_submitted", "completed", "terminated_violation"])
             ).count()
             allowed = sched.attemptsAllowed or 1
             if submitted_count >= allowed:
@@ -283,10 +428,16 @@ def create_attempt(
         )
         db.add(db_att)
         
-        # Save initial answers if provided
+        # Save initial answers if provided (only for questions belonging to this test)
         answers_data = req.answers or {}
-        if isinstance(answers_data, dict):
+        if isinstance(answers_data, dict) and answers_data:
+            allowed_qids = _get_allowed_question_ids_for_test(test.id, db)
             for qid, ans_item in answers_data.items():
+                if allowed_qids is not None and qid not in allowed_qids:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Question '{qid}' does not belong to this assessment."
+                    )
                 sel = ans_item.get("selectedOption") if isinstance(ans_item, dict) else ans_item
                 if sel is not None:
                     sel_json = json.dumps([sel] if isinstance(sel, str) else sel)
@@ -381,9 +532,17 @@ def update_attempt(
                 detail=f"Students are not permitted to modify server-managed fields: {', '.join(sorted(forbidden_sent))}"
             )
 
+        # Cannot update expired attempt
+        if _is_attempt_expired(att, grace_seconds=SYNC_EXPIRY_GRACE_SECONDS):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Assessment time has expired. No further updates are allowed."
+            )
+
         # Allow genuine in-progress updates: answers, deviceInfo, ipAddress
         if "answers" in provided_fields and req.answers and isinstance(req.answers, dict):
             for qid, ans_data in req.answers.items():
+                _validate_question_belongs_to_attempt(att, qid, db)
                 ans = db.query(models.Answer).filter(
                     models.Answer.attemptId == attempt_id,
                     models.Answer.questionId == qid
@@ -441,7 +600,7 @@ def update_attempt(
 
     db.commit()
     db.refresh(att)
-    return {"message": "Updated", "attempt": att}
+    return {"message": "Updated", "attempt": schemas.Attempt.model_validate(att)}
 
 @router.post("/{attempt_id}/sync-answer")
 def sync_answer(
@@ -470,10 +629,17 @@ def sync_answer(
             detail="Cannot sync answers for an attempt that is not in progress."
         )
 
+    if _is_attempt_expired(att, grace_seconds=SYNC_EXPIRY_GRACE_SECONDS):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Assessment time has expired. Answers can no longer be synced."
+        )
+
     rate_limiter.check_sync_answer_rate_limit(attempt_id, db)
 
     qid = payload.questionId
     if qid:
+        _validate_question_belongs_to_attempt(att, qid, db)
         ans = db.query(models.Answer).filter(
             models.Answer.attemptId == attempt_id,
             models.Answer.questionId == qid
@@ -488,13 +654,29 @@ def sync_answer(
         sel = payload.selectedOption
         if sel is not None:
             ans.selectedOptionIds = json.dumps([sel] if isinstance(sel, str) else sel)
+        elif "selectedOption" in payload.model_fields_set and payload.status != "marked":
+            # Explicitly allow clearing a previously selected option
+            ans.selectedOptionIds = None
 
-    if payload.violations is not None:
-        att.violations = max(att.violations or 0, int(payload.violations))
-    if payload.violationLogs is not None:
-        att.violationLogs_json = json.dumps(payload.violationLogs)
-    if payload.proctoringSummary is not None:
-        att.proctoringSummary_json = json.dumps(payload.proctoringSummary)
+    # Append-only proctoring log preservation & server-derived summary
+    if payload.violationLogs is not None or payload.violations is not None or payload.proctoringSummary is not None:
+        merged_logs = _merge_violation_logs(att.violationLogs_json, payload.violationLogs)
+        new_count = max(
+            att.violations or 0,
+            int(payload.violations) if payload.violations is not None else 0,
+            len(merged_logs)
+        )
+        att.violations = new_count
+        att.violationLogs_json = json.dumps(merged_logs)
+        existing_auto = False
+        if att.proctoringSummary_json:
+            try:
+                existing_auto = bool(json.loads(att.proctoringSummary_json).get("autoSubmittedDueToViolation", False))
+            except Exception:
+                existing_auto = False
+        att.proctoringSummary_json = json.dumps(
+            _compute_proctoring_summary(merged_logs, new_count, auto_submitted_violation=existing_auto)
+        )
 
     db.commit()
     return {"status": "ok"}
@@ -621,8 +803,10 @@ async def upload_attempt_snapshot(
             body = json.loads(full_body.decode("utf-8"))
         except Exception:
             raise HTTPException(status_code=400, detail="Invalid JSON payload.")
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="Snapshot JSON payload must be an object.")
         raw_b64 = body.get("image") or body.get("snapshot") or body.get("snapshotUrl") or ""
-        if not raw_b64:
+        if not isinstance(raw_b64, str) or not raw_b64.strip():
             raise HTTPException(status_code=400, detail="Missing snapshot image data in request.")
         if "," in raw_b64:
             raw_b64 = raw_b64.split(",", 1)[1]
@@ -699,7 +883,8 @@ def get_attempt_snapshot(
     if not file_path:
         raise HTTPException(status_code=404, detail="Snapshot not found")
 
-    return FileResponse(file_path, media_type="image/jpeg")
+    media_type = "image/png" if file_path.lower().endswith(".png") else "image/jpeg"
+    return FileResponse(file_path, media_type=media_type)
 
 def evaluate_answer_correctness(question: Optional[models.Question], selected_raw: Any) -> bool:
     """
@@ -772,13 +957,15 @@ def evaluate_answer_correctness(question: Optional[models.Question], selected_ra
 
     # 1. Multi-select question handling
     if (question.type or "").upper() == "MULTI_SELECT" and correct_options:
+        option_index_map = {id(opt): idx for idx, opt in enumerate(q_options)}
         matched_correct_indices = set()
         for sel in selected_items:
             sel_upper = sel.upper()
             sel_lower = sel.lower()
             found = False
             for c_idx, c_opt in enumerate(correct_options):
-                c_letter = letters[c_opt.orderIndex] if c_opt.orderIndex is not None and 0 <= c_opt.orderIndex < len(letters) else letters[c_idx] if c_idx < len(letters) else None
+                q_pos = option_index_map.get(id(c_opt), c_idx)
+                c_letter = letters[c_opt.orderIndex] if c_opt.orderIndex is not None and 0 <= c_opt.orderIndex < len(letters) else letters[q_pos] if q_pos < len(letters) else None
                 if (c_opt.id and str(c_opt.id).strip() == sel) or \
                    (c_letter and sel_upper == c_letter) or \
                    (c_opt.optionText and c_opt.optionText.strip().lower() == sel_lower):
@@ -860,7 +1047,9 @@ def submit_attempt(
             detail="Attempt has already been submitted."
         )
 
-    is_auto = bool(data.isAutoSubmit)
+    # Determine if attempt is past its effective deadline (with network grace for legitimate auto-submit)
+    is_past_deadline = current_user.role == "student" and _is_attempt_expired(att, grace_seconds=SUBMIT_EXPIRY_GRACE_SECONDS)
+    is_auto = bool(data.isAutoSubmit) or is_past_deadline
     new_status = "auto_submitted" if is_auto else "submitted"
     now_ts = models.get_utc_now()
 
@@ -882,18 +1071,36 @@ def submit_attempt(
         )
     db.commit()
     db.refresh(att)
-    
-    if data.violations is not None:
-        att.violations = max(att.violations or 0, int(data.violations))
-    if data.violationLogs is not None:
-        att.violationLogs_json = json.dumps(data.violationLogs)
-    if data.proctoringSummary is not None:
-        att.proctoringSummary_json = json.dumps(data.proctoringSummary)
 
-    # Extract answers from payload (supports both 'answers' and 'currentAnswers')
+    # Append-only proctoring evidence merge + server-computed summary (prevents wiping logs / forging trustScore)
+    if data.violationLogs is not None or data.violations is not None or data.proctoringSummary is not None:
+        merged_logs = _merge_violation_logs(att.violationLogs_json, data.violationLogs)
+        new_count = max(
+            att.violations or 0,
+            int(data.violations) if data.violations is not None else 0,
+            len(merged_logs)
+        )
+        att.violations = new_count
+        att.violationLogs_json = json.dumps(merged_logs)
+        auto_viol = bool(
+            (isinstance(data.proctoringSummary, dict) and data.proctoringSummary.get("autoSubmittedDueToViolation"))
+            or (bool(data.isAutoSubmit) and new_count > 0 and not is_past_deadline)
+        )
+        att.proctoringSummary_json = json.dumps(
+            _compute_proctoring_summary(merged_logs, new_count, auto_submitted_violation=auto_viol)
+        )
+
+    # Resolve linked test and authorized question set
+    test = att.schedule.test if (att.schedule and att.schedule.test) else None
+    allowed_qids = _get_allowed_question_ids_for_test(test.id if test else None, db)
+
+    # Extract answers from payload (only accept new answers if submitted before deadline + grace)
     submitted_answers = data.answers or data.currentAnswers or {}
-    if isinstance(submitted_answers, dict):
+    if isinstance(submitted_answers, dict) and submitted_answers and not is_past_deadline:
         for qid, ans_data in submitted_answers.items():
+            if allowed_qids is not None and qid not in allowed_qids:
+                # Ignore foreign question IDs rather than failing an already-transitioned submit
+                continue
             ans = db.query(models.Answer).filter(
                 models.Answer.attemptId == attempt_id,
                 models.Answer.questionId == qid
@@ -910,48 +1117,62 @@ def submit_attempt(
                 ans.selectedOptionIds = json.dumps([opt] if isinstance(opt, str) else opt)
 
     db.commit()
-    
-    # Calculate score against questions
+
+    # Calculate score strictly against authorized test questions (prevents score inflation via injected questionIds)
     score = 0.0
     total = 0.0
-    
-    # If the attempt has a linked test via schedule or test_questions, calculate total from test
-    test = None
-    if att.schedule and att.schedule.test:
-        test = att.schedule.test
-        
-    all_answers = db.query(models.Answer).filter(models.Answer.attemptId == attempt_id).all()
-    answered_qids = set()
+    negative_marking = bool(test and isinstance(test.settings, dict) and test.settings.get("negativeMarking"))
 
-    for ans in all_answers:
-        answered_qids.add(ans.questionId)
-        q = db.query(models.Question).filter(models.Question.id == ans.questionId).first()
-        if q:
-            total += q.marks
-            if ans.selectedOptionIds:
+    all_answers = db.query(models.Answer).filter(models.Answer.attemptId == attempt_id).all()
+    answers_by_qid = {a.questionId: a for a in all_answers}
+
+    if test and test.test_questions:
+        for tq in test.test_questions:
+            q = db.query(models.Question).filter(models.Question.id == tq.questionId).first()
+            if not q:
+                continue
+            q_marks = float(q.marks or 0.0)
+            total += q_marks
+            ans = answers_by_qid.get(tq.questionId)
+            if ans and ans.selectedOptionIds:
                 try:
                     is_match = evaluate_answer_correctness(q, ans.selectedOptionIds)
                     if is_match:
-                        score += q.marks
+                        score += q_marks
                         ans.isCorrect = True
                     else:
+                        if negative_marking:
+                            score -= round(0.25 * q_marks, 4)
                         ans.isCorrect = False
                 except Exception:
                     ans.isCorrect = False
-            else:
+            elif ans:
                 ans.isCorrect = False
+    else:
+        for ans in all_answers:
+            q = db.query(models.Question).filter(models.Question.id == ans.questionId).first()
+            if q:
+                q_marks = float(q.marks or 0.0)
+                total += q_marks
+                if ans.selectedOptionIds:
+                    try:
+                        is_match = evaluate_answer_correctness(q, ans.selectedOptionIds)
+                        if is_match:
+                            score += q_marks
+                            ans.isCorrect = True
+                        else:
+                            if negative_marking:
+                                score -= round(0.25 * q_marks, 4)
+                            ans.isCorrect = False
+                    except Exception:
+                        ans.isCorrect = False
+                else:
+                    ans.isCorrect = False
 
-    # If test has other questions that weren't answered, include their marks in total
-    if test and test.test_questions:
-        for tq in test.test_questions:
-            if tq.questionId not in answered_qids:
-                q_unans = db.query(models.Question).filter(models.Question.id == tq.questionId).first()
-                if q_unans:
-                    total += q_unans.marks
-
+    score = max(0.0, score)
     att.score = round(score, 2)
     att.percentage = round((score / total) * 100, 1) if total > 0 else 0.0
-        
+
     db.commit()
     db.refresh(att)
     return att

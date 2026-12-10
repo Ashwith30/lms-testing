@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
@@ -8,24 +8,20 @@ import { DashboardLayout } from './components/layout/DashboardLayout';
 
 import { TrainerDashboard } from './pages/trainer/Dashboard';
 import { QuestionBanks } from './pages/trainer/QuestionBanks';
-import { QuestionBankUpload } from './pages/trainer/QuestionBankUpload';
 import { Tests as TrainerTests } from './pages/trainer/Tests';
 import { CreateTest } from './pages/trainer/CreateTest';
 import { ScheduleTest } from './pages/trainer/ScheduleTest';
 import { Results as TrainerResults } from './pages/trainer/Results';
 import { TrainerMaterials } from './pages/trainer/Materials';
-import { TrainerAnalytics } from './pages/trainer/Analytics';
 import { TrainerStudents } from './pages/trainer/Students';
 
 import { StudentDashboard } from './pages/student/Dashboard';
 import { StudentTests } from './pages/student/Tests';
 import { TestDetails } from './pages/student/TestDetails';
-import { TestAttempt } from './pages/student/TestAttempt';
 import { TestResult } from './pages/student/TestResult';
 import { StudentResults } from './pages/student/Results';
 import { StudentProfile } from './pages/student/Profile';
 import { StudentMaterials } from './pages/student/Materials';
-import { StudentAnalytics } from './pages/student/Analytics';
 import { LiveQuizzes } from './pages/student/LiveQuizzes';
 import { Games } from './pages/student/Games';
 
@@ -33,7 +29,6 @@ import { InstitutionDashboard } from './pages/institution/Dashboard';
 import { InstitutionStudents } from './pages/institution/Students';
 import { InstitutionTrainers } from './pages/institution/Trainers';
 import { InstitutionUpcomingTests } from './pages/institution/UpcomingTests';
-import { InstitutionAnalytics } from './pages/institution/Analytics';
 
 import { Landing } from './pages/auth/Landing';
 import { TrainerLogin } from './pages/auth/TrainerLogin';
@@ -43,9 +38,39 @@ import { AdminLogin } from './pages/auth/AdminLogin';
 import { InstitutionLogin } from './pages/auth/InstitutionLogin';
 
 import { AdminDashboard } from './pages/admin/Dashboard';
-import { AdminAnalytics } from './pages/admin/Analytics';
 import { AdminManagement } from './pages/admin/Management';
 import { VideoLibrary } from './pages/student/Videos';
+
+// Code-split heavy ML (TensorFlow/COCO-SSD), charting, and Excel bundles
+const TestAttempt = lazy(() => import('./pages/student/TestAttempt').then((m) => ({ default: m.TestAttempt })));
+const QuestionBankUpload = lazy(() => import('./pages/trainer/QuestionBankUpload').then((m) => ({ default: m.QuestionBankUpload })));
+const TrainerAnalytics = lazy(() => import('./pages/trainer/Analytics').then((m) => ({ default: m.TrainerAnalytics })));
+const StudentAnalytics = lazy(() => import('./pages/student/Analytics').then((m) => ({ default: m.StudentAnalytics })));
+const InstitutionAnalytics = lazy(() => import('./pages/institution/Analytics').then((m) => ({ default: m.InstitutionAnalytics })));
+const AdminAnalytics = lazy(() => import('./pages/admin/Analytics').then((m) => ({ default: m.AdminAnalytics })));
+
+const RouteLoader = () => (
+  <div className="min-h-screen flex items-center justify-center bg-slate-50">
+    <div className="flex flex-col items-center gap-3">
+      <div className="h-8 w-8 rounded-full border-4 border-slate-200 border-t-blue-600 animate-spin" />
+      <span className="text-xs font-medium text-slate-500">Loading module...</span>
+    </div>
+  </div>
+);
+
+const RoleAwareLoginRedirect = () => {
+  let target = '/student/login';
+  try {
+    const saved = sessionStorage.getItem('lms_redirect_login');
+    if (saved && ['/student/login', '/trainer/login', '/institution/login', '/admin/login'].includes(saved)) {
+      target = saved;
+      sessionStorage.removeItem('lms_redirect_login');
+    }
+  } catch {
+    // Ignore sessionStorage access errors
+  }
+  return <Navigate to={target} replace />;
+};
 
 function App() {
   return (
@@ -53,10 +78,11 @@ function App() {
       <AuthProvider>
         <ToastProvider>
           <BrowserRouter>
+            <Suspense fallback={<RouteLoader />}>
             <Routes>
               {/* Public Auth Routes */}
               <Route path="/" element={<Landing />} />
-              <Route path="/login" element={<Navigate to="/student/login" replace />} />
+              <Route path="/login" element={<RoleAwareLoginRedirect />} />
               <Route path="/trainer/login" element={<TrainerLogin />} />
               <Route path="/student/login" element={<StudentLogin />} />
               <Route path="/student/register" element={<StudentRegister />} />
@@ -148,6 +174,7 @@ function App() {
               {/* Fallback */}
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
+            </Suspense>
           </BrowserRouter>
         </ToastProvider>
       </AuthProvider>

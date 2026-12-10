@@ -1,5 +1,7 @@
+import datetime
 import json
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from typing import List, Optional, Any, Union
 import models
@@ -9,7 +11,8 @@ from auth import (
     get_current_user,
     require_roles,
     check_trainer_question_bank_access,
-    check_trainer_question_access
+    check_trainer_question_access,
+    check_trainer_test_access
 )
 
 router = APIRouter(prefix="/api", tags=["questions"])
@@ -23,6 +26,13 @@ def get_question_banks(
     current_user: models.User = Depends(require_roles("admin", "institution", "trainer"))
 ):
     query = db.query(models.QuestionBank)
+    if current_user.role == "trainer":
+        query = query.filter(
+            or_(
+                models.QuestionBank.ownerId == current_user.id,
+                models.QuestionBank.isPublic == True
+            )
+        )
     if uploadedBy:
         query = query.filter(models.QuestionBank.ownerId == uploadedBy)
     if page is not None:
@@ -112,6 +122,22 @@ def get_questions(
 ):
     query = db.query(models.Question)
     target_bank = bankId or questionBankId
+    if current_user.role == "trainer":
+        if target_bank:
+            bank = db.query(models.QuestionBank).filter(models.QuestionBank.id == target_bank).first()
+            if bank and not check_trainer_question_bank_access(current_user, bank, db):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Access denied: You are not authorized to view questions in this private bank."
+                )
+        query = query.join(
+            models.QuestionBank, models.Question.questionBankId == models.QuestionBank.id
+        ).filter(
+            or_(
+                models.QuestionBank.ownerId == current_user.id,
+                models.QuestionBank.isPublic == True
+            )
+        )
     if target_bank:
         query = query.filter(models.Question.questionBankId == target_bank)
     if page is not None:
@@ -140,6 +166,14 @@ def get_exam_attempt_questions(
     test = db.query(models.Test).filter(models.Test.id == test_id).first()
     if not test:
         raise HTTPException(status_code=404, detail="Test not found")
+
+    # Enforce trainer authorization before exposing test questions
+    if current_user.role == "trainer":
+        if not check_trainer_test_access(current_user, test, db):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied: You are not authorized to access questions for this assessment."
+            )
 
     # If student, enforce authorization, assignment, and schedule window
     if current_user.role == "student":
@@ -176,7 +210,8 @@ def get_exam_attempt_questions(
             raise HTTPException(status_code=403, detail="Student is not assigned to this scheduled test session.")
 
         # Check time window and attempts on assigned schedules
-        now = models.get_utc_now()
+        now_dt = datetime.datetime.now(datetime.timezone.utc)
+        now = now_dt.isoformat()
         active_sched = None
         has_future_schedule = False
         has_expired_schedule = False
@@ -189,23 +224,31 @@ def get_exam_attempt_questions(
                 models.Attempt.status == "in_progress"
             ).first()
 
-            # Check attempt limit
+            # Check attempt limit (include completed & violation-terminated attempts)
             submitted_count = db.query(models.Attempt).filter(
                 models.Attempt.studentId == current_user.id,
                 models.Attempt.scheduleId == s.id,
-                models.Attempt.status.in_(["submitted", "auto_submitted"])
+                models.Attempt.status.in_(["submitted", "auto_submitted", "completed", "terminated_violation"])
             ).count()
 
             if submitted_count >= (s.attemptsAllowed or 1) and not in_prog:
                 continue
 
             if in_prog:
+                exp_dt = models.parse_utc_iso(in_prog.expiresAt)
+                sched_end_dt = models.parse_utc_iso(s.endTime)
+                effective_end = min(exp_dt, sched_end_dt) if (exp_dt and sched_end_dt) else (exp_dt or sched_end_dt)
+                if effective_end and now_dt > effective_end:
+                    has_expired_schedule = True
+                    continue
                 active_sched = s
                 break
 
-            if now < s.startTime:
+            start_dt = models.parse_utc_iso(s.startTime)
+            end_dt = models.parse_utc_iso(s.endTime)
+            if (start_dt and now_dt < start_dt) or (not start_dt and now < s.startTime):
                 has_future_schedule = True
-            elif now > s.endTime:
+            elif (end_dt and now_dt > end_dt) or (not end_dt and now > s.endTime):
                 has_expired_schedule = True
             else:
                 active_sched = s
@@ -342,9 +385,12 @@ async def create_questions(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_roles("admin", "institution", "trainer"))
 ):
-    body = await request.json()
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Malformed JSON request payload")
     items = body if isinstance(body, list) else [body] if isinstance(body, dict) else None
-    if items is None:
+    if items is None or any(not isinstance(it, dict) for it in items):
         raise HTTPException(status_code=400, detail="Invalid request payload format")
 
     # Validate bank existence and trainer ownership/authorization for all items before insertion
@@ -374,7 +420,8 @@ async def create_questions(
     db.commit()
     for q in created_list:
         db.refresh(q)
-    return created_list if isinstance(body, list) else created_list[0]
+    serialized = [schemas.Question.model_validate(q) for q in created_list]
+    return serialized if isinstance(body, list) else serialized[0]
 
 @router.delete("/questions/{question_id}")
 def delete_question(

@@ -1,7 +1,7 @@
 import datetime
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
-from sqlalchemy import or_
+from sqlalchemy import or_, func
 from typing import List, Optional
 import models
 import schemas
@@ -15,10 +15,12 @@ def format_relative_time(created_at_iso: Optional[str]) -> str:
     if not created_at_iso:
         return "Just now"
     try:
-        created_dt = datetime.datetime.fromisoformat(created_at_iso.replace("Z", "+00:00"))
+        created_dt = models.parse_utc_iso(created_at_iso)
+        if not created_dt:
+            return "Recent"
         now_dt = datetime.datetime.now(datetime.timezone.utc)
         diff = now_dt - created_dt
-        seconds = int(diff.total_seconds())
+        seconds = max(0, int(diff.total_seconds()))
 
         if seconds < 60:
             return "Just now"
@@ -119,7 +121,7 @@ def get_notifications(
             models.Notification.targetBatch == ""
         ]
         if student_batch:
-            filters.append(models.Notification.targetBatch.ilike(f"%{student_batch}%"))
+            filters.append(func.lower(models.Notification.targetBatch) == student_batch.strip().lower())
             filters.append(models.Notification.targetBatch == student_batch)
         if student_batch_id and student_batch_id != student_batch:
             filters.append(models.Notification.targetBatch == student_batch_id)
@@ -180,6 +182,10 @@ def mark_notification_as_read(
     current_user: models.User = Depends(get_current_user)
 ):
     """Marks an individual notification as read for the authenticated user."""
+    notif = db.query(models.Notification).filter(models.Notification.id == notification_id).first()
+    if not notif:
+        raise HTTPException(status_code=404, detail="Notification not found")
+
     existing = db.query(models.NotificationRead).filter(
         models.NotificationRead.notificationId == notification_id,
         models.NotificationRead.userId == current_user.id

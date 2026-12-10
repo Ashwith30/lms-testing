@@ -227,18 +227,27 @@ export const InstitutionAnalytics = () => {
     const skills = reportData?.skillCompetency?.['All Departments'] || [];
     const topPerformers = reportData?.topPerformers || [];
 
+    const escapeHtml = (value: unknown): string =>
+      String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
     const printWindow = window.open('', '_blank');
     if (!printWindow) {
       exportCSVReport(reportData, cycleLabel);
       setExportToast('Popup blocked by browser. Downloaded report as CSV.');
       return;
     }
+    printWindow.opener = null;
 
     const htmlContent = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Campus Performance Intelligence Report - ${cycleLabel}</title>
+  <title>Campus Performance Intelligence Report - ${escapeHtml(cycleLabel)}</title>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -438,8 +447,8 @@ export const InstitutionAnalytics = () => {
       <div class="brand-sub">Comprehensive Assessment Analytics, Benchmarks, and Cohort Mastery</div>
     </div>
     <div class="meta-details">
-      <div class="badge">${cycleLabel}</div>
-      <div style="margin-top: 5px;">Generated: <strong>${new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</strong></div>
+      <div class="badge">${escapeHtml(cycleLabel)}</div>
+      <div style="margin-top: 5px;">Generated: <strong>${escapeHtml(new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))}</strong></div>
       <div>Campus Scope: <strong>All Active Departments</strong></div>
     </div>
   </div>
@@ -447,23 +456,23 @@ export const InstitutionAnalytics = () => {
   <div class="kpi-row">
     <div class="kpi-card">
       <div class="kpi-label">Total Enrolled</div>
-      <div class="kpi-value">${kpis.totalEnrolled ?? 0}</div>
-      <div class="kpi-sub">${kpis.totalEnrolledGrowth ? `${kpis.totalEnrolledGrowth} ` : ''}active students</div>
+      <div class="kpi-value">${escapeHtml(kpis.totalEnrolled ?? 0)}</div>
+      <div class="kpi-sub">${kpis.totalEnrolledGrowth ? `${escapeHtml(kpis.totalEnrolledGrowth)} ` : ''}active students</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">Average Campus Score</div>
-      <div class="kpi-value">${kpis.avgScore ?? 0}%</div>
-      <div class="kpi-sub">${kpis.avgScoreGrowth ? `${kpis.avgScoreGrowth} ` : ''}vs prior term</div>
+      <div class="kpi-value">${escapeHtml(kpis.avgScore ?? 0)}%</div>
+      <div class="kpi-sub">${kpis.avgScoreGrowth ? `${escapeHtml(kpis.avgScoreGrowth)} ` : ''}vs prior term</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">Placement Readiness</div>
-      <div class="kpi-value">${kpis.passRate ?? 0}%</div>
+      <div class="kpi-value">${escapeHtml(kpis.passRate ?? 0)}%</div>
       <div class="kpi-sub">Qualified candidates (≥60%)</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">Total Submissions</div>
-      <div class="kpi-value">${(kpis.totalSubmissions ?? 0).toLocaleString()}</div>
-      <div class="kpi-sub">Across ${kpis.testsCount ?? 0} assessments</div>
+      <div class="kpi-value">${escapeHtml((kpis.totalSubmissions ?? 0).toLocaleString())}</div>
+      <div class="kpi-sub">Across ${escapeHtml(kpis.testsCount ?? 0)} assessments</div>
     </div>
   </div>
 
@@ -482,11 +491,11 @@ export const InstitutionAnalytics = () => {
     <tbody>
       ${depts.length > 0 ? depts.map((d: any) => `
         <tr>
-          <td><strong>${d.name}</strong></td>
-          <td>${d.avgScore ?? 0}%</td>
-          <td><span style="font-weight:700; color:${(d.passRate ?? 0) >= 80 ? '#16a34a' : (d.passRate ?? 0) >= 70 ? '#d97706' : '#dc2626'}">${d.passRate ?? 0}%</span></td>
-          <td>${d.students ?? 0}</td>
-          <td>${d.attempts ?? 0}</td>
+          <td><strong>${escapeHtml(d.name)}</strong></td>
+          <td>${escapeHtml(d.avgScore ?? 0)}%</td>
+          <td><span style="font-weight:700; color:${(d.passRate ?? 0) >= 80 ? '#16a34a' : (d.passRate ?? 0) >= 70 ? '#d97706' : '#dc2626'}">${escapeHtml(d.passRate ?? 0)}%</span></td>
+          <td>${escapeHtml(d.students ?? 0)}</td>
+          <td>${escapeHtml(d.attempts ?? 0)}</td>
           <td><strong>${(d.passRate ?? 0) >= 85 ? 'High' : (d.passRate ?? 0) >= 75 ? 'Moderate' : 'Needs Focus'}</strong></td>
         </tr>
       `).join('') : `
@@ -510,9 +519,9 @@ export const InstitutionAnalytics = () => {
         <tbody>
           ${skills.length > 0 ? skills.map((s: any) => `
             <tr>
-              <td><strong>${s.skill}</strong></td>
-              <td>${s.score ?? 0}%</td>
-              <td>${s.benchmark ?? 0}%</td>
+              <td><strong>${escapeHtml(s.skill)}</strong></td>
+              <td>${escapeHtml(s.score ?? 0)}%</td>
+              <td>${escapeHtml(s.benchmark ?? 0)}%</td>
               <td><span style="font-weight:700; color:${(s.score ?? 0) >= (s.benchmark ?? 0) ? '#16a34a' : '#ea580c'}">${(s.score ?? 0) >= (s.benchmark ?? 0) ? 'Achieved' : 'Below Target'}</span></td>
             </tr>
           `).join('') : `
@@ -536,10 +545,10 @@ export const InstitutionAnalytics = () => {
         <tbody>
           ${topPerformers.length > 0 ? topPerformers.map((p: any) => `
             <tr>
-              <td><span class="badge" style="padding:1px 6px;">#${p.rank}</span></td>
-              <td><strong>${p.name}</strong></td>
-              <td>${p.department}</td>
-              <td style="font-weight:800; color:#1d4ed8;">${p.score ?? 0}%</td>
+              <td><span class="badge" style="padding:1px 6px;">#${escapeHtml(p.rank)}</span></td>
+              <td><strong>${escapeHtml(p.name)}</strong></td>
+              <td>${escapeHtml(p.department)}</td>
+              <td style="font-weight:800; color:#1d4ed8;">${escapeHtml(p.score ?? 0)}%</td>
             </tr>
           `).join('') : `
             <tr><td colspan="4" style="text-align:center; color:#64748b; padding:16px;">No candidate submissions available</td></tr>
@@ -551,7 +560,7 @@ export const InstitutionAnalytics = () => {
 
   <div class="banner-insight">
     <h4>Key Academic Observation & AI Recommendation</h4>
-    <p>${reportData?.insights && reportData.insights.length > 0 ? reportData.insights.map((i: any) => i.text).join(' ') : 'No institutional observations or recommendations recorded for this cycle.'}</p>
+    <p>${reportData?.insights && reportData.insights.length > 0 ? reportData.insights.map((i: any) => escapeHtml(i.text)).join(' ') : 'No institutional observations or recommendations recorded for this cycle.'}</p>
   </div>
 
   <div class="footer">

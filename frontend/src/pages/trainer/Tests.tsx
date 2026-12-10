@@ -88,7 +88,7 @@ export const Tests = () => {
   };
 
   const basePath = user?.role === 'institution' ? '/institution' : user?.role === 'admin' ? '/admin' : '/trainer';
-  const now = new Date().toISOString();
+  const nowMs = Date.now();
 
   const filteredTests = tests.filter(t => 
     t.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -149,9 +149,9 @@ export const Tests = () => {
                 <tbody className="divide-y divide-slate-100">
                   {filteredTests.map((test) => {
                     const testSchedules = schedules.filter(s => s.testId === test.id);
-                    const activeSchedule = testSchedules.find(s => now >= s.startTime && now <= s.endTime);
-                    const upcomingSchedules = testSchedules.filter(s => s.startTime > now);
-                    const pastSchedules = testSchedules.filter(s => s.endTime < now);
+                    const activeSchedule = testSchedules.find(s => Date.parse(s.startTime) <= nowMs && nowMs <= Date.parse(s.endTime));
+                    const upcomingSchedules = testSchedules.filter(s => Date.parse(s.startTime) > nowMs);
+                    const pastSchedules = testSchedules.filter(s => Date.parse(s.endTime) < nowMs);
                     const latestSchedule = activeSchedule || upcomingSchedules[0] || pastSchedules[pastSchedules.length - 1];
 
                     return (
@@ -275,8 +275,8 @@ export const Tests = () => {
             <div className="sm:hidden divide-y divide-slate-100">
               {filteredTests.map((test) => {
                 const testSchedules = schedules.filter(s => s.testId === test.id);
-                const activeSchedule = testSchedules.find(s => now >= s.startTime && now <= s.endTime);
-                const upcomingSchedules = testSchedules.filter(s => s.startTime > now);
+                const activeSchedule = testSchedules.find(s => Date.parse(s.startTime) <= nowMs && nowMs <= Date.parse(s.endTime));
+                const upcomingSchedules = testSchedules.filter(s => Date.parse(s.startTime) > nowMs);
 
                 return (
                   <div key={test.id} className="p-4 space-y-3">

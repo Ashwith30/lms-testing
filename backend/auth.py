@@ -17,6 +17,9 @@ except ImportError:
 DEFAULT_DEV_SECRET = "dev-only-insecure-key-change-in-production"
 SECRET_KEY = os.getenv("JWT_SECRET_KEY", DEFAULT_DEV_SECRET)
 if SECRET_KEY in (DEFAULT_DEV_SECRET, "lms-production-secure-jwt-secret-key-super-secure"):
+    _is_prod = os.getenv("ENVIRONMENT", "").strip().lower() == "production" or os.getenv("RENDER", "").strip().lower() == "true"
+    if _is_prod:
+        raise RuntimeError("FATAL: JWT_SECRET_KEY must be set to a strong unique secret in production.")
     import sys
     print("[WARNING] Using default/dev JWT_SECRET_KEY. Please set JWT_SECRET_KEY in production.", file=sys.stderr)
 
@@ -129,7 +132,7 @@ def get_current_user(
 
     token = credentials.credentials
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM], options={"require": ["exp", "sub"]})
         user_id: str = payload.get("sub")
         if not user_id:
             raise HTTPException(
@@ -322,27 +325,23 @@ def get_authorized_test_ids_for_trainer(user: Optional[models.User], db: Session
         if a.endDate and now_iso > a.endDate:
             continue
             
-        q = db.query(models.Test.id)
-        has_filter = False
+        course_topic_ids = None
         if a.courseId and a.topicId:
-            q = q.outerjoin(models.Topic, models.Test.topicId == models.Topic.id).filter(
+            q = db.query(models.Test.id).outerjoin(models.Topic, models.Test.topicId == models.Topic.id).filter(
                 models.Test.topicId == a.topicId,
                 (models.Test.courseId == a.courseId) | (models.Topic.courseId == a.courseId)
             )
-            has_filter = True
+            course_topic_ids = {row[0] for row in q.all()}
         elif a.courseId:
-            q = q.outerjoin(models.Topic, models.Test.topicId == models.Topic.id).filter(
+            q = db.query(models.Test.id).outerjoin(models.Topic, models.Test.topicId == models.Topic.id).filter(
                 (models.Test.courseId == a.courseId) | (models.Topic.courseId == a.courseId)
             )
-            has_filter = True
+            course_topic_ids = {row[0] for row in q.all()}
         elif a.topicId:
-            q = q.filter(models.Test.topicId == a.topicId)
-            has_filter = True
-            
-        if has_filter:
-            for row in q.all():
-                authorized_ids.add(row[0])
-                
+            q = db.query(models.Test.id).filter(models.Test.topicId == a.topicId)
+            course_topic_ids = {row[0] for row in q.all()}
+
+        batch_ids = None
         if a.batchId:
             batch_scheds = db.query(models.Schedule.testId).join(
                 models.ScheduleAssignment, models.ScheduleAssignment.scheduleId == models.Schedule.id
@@ -350,9 +349,15 @@ def get_authorized_test_ids_for_trainer(user: Optional[models.User], db: Session
                 models.ScheduleAssignment.assigneeType.ilike("batch"),
                 models.ScheduleAssignment.assigneeId == a.batchId
             ).all()
-            for row in batch_scheds:
-                if row[0]:
-                    authorized_ids.add(row[0])
+            batch_ids = {row[0] for row in batch_scheds if row[0]}
+
+        # Match check_trainer_test_access semantics: AND when both course/topic and batch are specified
+        if course_topic_ids is not None and batch_ids is not None:
+            authorized_ids.update(course_topic_ids & batch_ids)
+        elif course_topic_ids is not None:
+            authorized_ids.update(course_topic_ids)
+        elif batch_ids is not None:
+            authorized_ids.update(batch_ids)
                     
     return list(authorized_ids)
 
@@ -573,9 +578,13 @@ def check_trainer_material_access(
     if for_mutation:
         return False
 
+    # Non-authors can only view released materials (never another trainer's unreleased drafts)
+    if not material.isReleased:
+        return False
+
     # For viewing/reading: check if trainer has active assignment for the course/topic/batch
     if not material.courseId and not material.topicId:
-        return True  # General material readable by staff
+        return True  # General released material readable by staff
 
     assignments = db.query(models.TrainerAssignment).filter(
         models.TrainerAssignment.trainerId == user.id

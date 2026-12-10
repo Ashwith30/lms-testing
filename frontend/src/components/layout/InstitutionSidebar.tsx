@@ -13,6 +13,7 @@ import {
   BarChart,
   GraduationCap,
   Video,
+  BookMarked,
   LogOut 
 } from 'lucide-react';
 
@@ -42,6 +43,7 @@ export const InstitutionSidebar = () => {
     { label: 'Schedule Test',    icon: Calendar,        path: '/institution/tests/schedule' },
     { label: 'Question Banks',   icon: Database,        path: '/institution/question-bank' },
     { label: 'Upload Questions', icon: Upload,          path: '/institution/question-bank/upload' },
+    { label: 'Materials',        icon: BookMarked,      path: '/institution/materials' },
     { label: 'Video Lectures',   icon: Video,           path: '/institution/videos' },
   ];
 
@@ -63,7 +65,7 @@ export const InstitutionSidebar = () => {
           <p className="px-3 mb-1.5 text-[10px] font-semibold text-[#9099a8] uppercase tracking-wider">Overview</p>
           <div className="mb-1">
             {mainNav.map((item) => (
-              <NavLink key={item.path} to={item.path} className={linkClasses}>
+              <NavLink key={item.path} to={item.path} end className={linkClasses}>
                 <item.icon className="mr-2.5 h-[18px] w-[18px] flex-shrink-0 opacity-60 group-hover:opacity-80" />
                 {item.label}
               </NavLink>
@@ -75,7 +77,7 @@ export const InstitutionSidebar = () => {
           <p className="px-3 mb-1.5 text-[10px] font-semibold text-[#9099a8] uppercase tracking-wider">Assessment Tools</p>
           <div>
             {secondaryNav.map((item) => (
-              <NavLink key={item.path} to={item.path} className={linkClasses}>
+              <NavLink key={item.path} to={item.path} end className={linkClasses}>
                 <item.icon className="mr-2.5 h-[18px] w-[18px] flex-shrink-0 opacity-60 group-hover:opacity-80" />
                 {item.label}
               </NavLink>

@@ -108,16 +108,17 @@ export const testService = {
     const attempts: Attempt[] = attemptsRes.data || [];
     const studentUser = userRes.data;
 
-    const now = new Date().toISOString();
+    const nowMs = Date.now();
     
     return schedules.map(s => {
       const test = tests.find(t => t.id === s.testId);
       if (!test) return null;
 
-      // Check if student belongs to assigned batch or students list
-      if (s.assignedBatch && s.assignedBatch !== 'all') {
-        if (studentUser && studentUser.batch && studentUser.batch !== s.assignedBatch) {
-          return null; // Not assigned to this student's batch
+      // Fail-closed batch check: if a schedule targets a specific batch, require a matching student batch
+      if (s.assignedBatch && s.assignedBatch.trim().toLowerCase() !== 'all') {
+        const studentBatch = studentUser?.batch?.trim().toLowerCase();
+        if (!studentBatch || studentBatch !== s.assignedBatch.trim().toLowerCase()) {
+          return null;
         }
       }
       if (s.assignedStudents && s.assignedStudents.length > 0 && !s.assignedStudents.includes('all')) {
@@ -126,12 +127,17 @@ export const testService = {
         }
       }
 
-      // Find attempt specific to this schedule, or matching test without another scheduleId
-      const attempt = attempts.find(a => a.scheduleId === s.id) || 
-                      attempts.find(a => !a.scheduleId && a.testId === s.testId);
-      
-      const isCompleted = attempt?.status === 'submitted' || attempt?.status === 'auto_submitted';
-      const isAvailable = now >= s.startTime && now <= s.endTime && !isCompleted;
+      // Find attempt specific to this schedule, preferring in_progress then latest
+      const schedAttempts = attempts.filter(a => a.scheduleId === s.id || (!a.scheduleId && a.testId === s.testId));
+      const inProgAttempt = schedAttempts.find(a => a.status === 'in_progress');
+      const submittedCount = schedAttempts.filter(a => a.status === 'submitted' || a.status === 'auto_submitted').length;
+      const attemptsAllowed = s.attemptsAllowed || 1;
+      const attempt = inProgAttempt || schedAttempts[schedAttempts.length - 1];
+
+      const isCompleted = !inProgAttempt && submittedCount >= attemptsAllowed;
+      const startMs = Date.parse(s.startTime);
+      const endMs = Date.parse(s.endTime);
+      const isAvailable = !Number.isNaN(startMs) && !Number.isNaN(endMs) && nowMs >= startMs && nowMs <= endMs && !isCompleted;
 
       return {
         schedule: s,
@@ -161,16 +167,23 @@ export const testService = {
     // Return the active or latest upcoming schedule
     const testSchedules = allSchedules.filter(s => s.testId === testId);
     if (testSchedules.length === 0) return undefined;
-    const now = new Date().toISOString();
-    const active = testSchedules.find(s => now >= s.startTime && now <= s.endTime);
+    const nowMs = Date.now();
+    const active = testSchedules.find(s => {
+      const st = Date.parse(s.startTime);
+      const en = Date.parse(s.endTime);
+      return !Number.isNaN(st) && !Number.isNaN(en) && nowMs >= st && nowMs <= en;
+    });
     if (active) return active;
-    const upcoming = testSchedules.filter(s => s.startTime > now).sort((a, b) => a.startTime.localeCompare(b.startTime));
+    const upcoming = testSchedules
+      .filter(s => Date.parse(s.startTime) > nowMs)
+      .sort((a, b) => Date.parse(a.startTime) - Date.parse(b.startTime));
     if (upcoming.length > 0) return upcoming[0];
     return testSchedules[testSchedules.length - 1];
   },
   
-  getExamQuestions: async (testId: string): Promise<Question[]> => {
-    const res = await api.get(`/tests/${testId}/attempt-questions`);
+  getExamQuestions: async (testId: string, scheduleId?: string): Promise<Question[]> => {
+    const query = scheduleId ? `?scheduleId=${encodeURIComponent(scheduleId)}` : '';
+    const res = await api.get(`/tests/${testId}/attempt-questions${query}`);
     return res.data;
   },
 
@@ -192,20 +205,14 @@ export const testService = {
     const attemptsRes = await api.get(`/attempts?studentId=${studentId}`);
     const userAttempts: Attempt[] = attemptsRes.data || [];
     
-    // Check if there is an in-progress attempt for this test/schedule to resume
-    const existingAttempt = scheduleId 
-      ? userAttempts.find((a: Attempt) => a.testId === testId && a.scheduleId === scheduleId)
+    // Resume existing in-progress attempt if present; otherwise let backend enforce attemptsAllowed for valid retakes
+    const inProgressAttempt = scheduleId
+      ? userAttempts.find((a: Attempt) => a.testId === testId && a.scheduleId === scheduleId && a.status === 'in_progress')
       : userAttempts.find((a: Attempt) => a.testId === testId && a.status === 'in_progress');
     
-    if (existingAttempt) {
-      if (existingAttempt.status === 'submitted' || existingAttempt.status === 'auto_submitted') {
-        throw new Error('Test already submitted for this scheduled session');
-      }
-      return existingAttempt; // Resume
+    if (inProgressAttempt) {
+      return inProgressAttempt;
     }
-
-    const now = new Date();
-    const expiresAt = new Date(now.getTime() + (test.settings?.duration || 30) * 60000);
 
     const initialAnswers: Record<string, any> = {};
     (test.questionIds || []).forEach(id => {

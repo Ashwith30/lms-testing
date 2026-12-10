@@ -10,11 +10,74 @@ from auth import (
     get_current_user,
     require_roles,
     check_trainer_test_access,
+    check_trainer_question_bank_access,
     get_authorized_test_ids_for_trainer
 )
 import storage_service
 
 router = APIRouter(prefix="/api", tags=["tests"])
+
+
+def _is_schedule_assigned_to_student(sched: models.Schedule, student: models.User, db: Session) -> bool:
+    """Return True if the schedule is assigned to the student (by batch, individual ID, or prior attempt)."""
+    has_attempt = db.query(models.Attempt.id).filter(
+        models.Attempt.studentId == student.id,
+        models.Attempt.scheduleId == sched.id
+    ).first()
+    if has_attempt:
+        return True
+
+    assigned_batch = sched.assignedBatch
+    assigned_students = sched.assignedStudents
+    is_assigned = True
+    if assigned_batch and str(assigned_batch).strip().lower() != "all":
+        if not student.batch or student.batch.strip().lower() != str(assigned_batch).strip().lower():
+            is_assigned = False
+    if assigned_students and len(assigned_students) > 0 and "all" not in assigned_students:
+        if student.id not in assigned_students:
+            is_assigned = False
+    return is_assigned
+
+
+def _get_student_accessible_test_ids(student: models.User, db: Session) -> set:
+    accessible = set()
+    att_sched_ids = [
+        r[0] for r in db.query(models.Attempt.scheduleId).filter(
+            models.Attempt.studentId == student.id,
+            models.Attempt.scheduleId.isnot(None)
+        ).distinct().all()
+    ]
+    if att_sched_ids:
+        for (tid,) in db.query(models.Schedule.testId).filter(models.Schedule.id.in_(att_sched_ids)).all():
+            if tid:
+                accessible.add(tid)
+
+    published_scheds = db.query(models.Schedule).join(
+        models.Test, models.Schedule.testId == models.Test.id
+    ).filter(
+        models.Test.status.ilike("published")
+    ).all()
+    for s in published_scheds:
+        if _is_schedule_assigned_to_student(s, student, db):
+            accessible.add(s.testId)
+    return accessible
+
+
+def _verify_trainer_question_ids_access(trainer: models.User, question_ids: list, db: Session) -> None:
+    if not question_ids:
+        return
+    questions = db.query(models.Question).filter(models.Question.id.in_(question_ids)).all()
+    bank_ids = {q.questionBankId for q in questions if q.questionBankId}
+    if not bank_ids:
+        return
+    banks = db.query(models.QuestionBank).filter(models.QuestionBank.id.in_(bank_ids)).all()
+    for bank in banks:
+        if not check_trainer_question_bank_access(trainer, bank, db):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied: One or more selected questions belong to an unauthorized private question bank."
+            )
+
 
 @router.get("/tests", response_model=Union[schemas.PaginatedResponse[schemas.Test], List[schemas.Test]])
 def get_tests(
@@ -26,6 +89,17 @@ def get_tests(
     current_user: models.User = Depends(get_current_user)
 ):
     query = db.query(models.Test)
+    if current_user.role == "student":
+        accessible_ids = _get_student_accessible_test_ids(current_user, db)
+        if not accessible_ids:
+            return {"data": [], "total": 0, "page": max(1, page), "limit": max(1, limit) if limit else 50} if page is not None else []
+        query = query.filter(models.Test.id.in_(accessible_ids))
+    elif current_user.role == "trainer":
+        auth_test_ids = get_authorized_test_ids_for_trainer(current_user, db)
+        if not auth_test_ids:
+            return {"data": [], "total": 0, "page": max(1, page), "limit": max(1, limit) if limit else 50} if page is not None else []
+        query = query.filter(models.Test.id.in_(auth_test_ids))
+
     target_author = createdBy or authorId
     if target_author:
         query = query.filter(models.Test.authorId == target_author)
@@ -46,6 +120,20 @@ def get_test(
     test = db.query(models.Test).filter(models.Test.id == test_id).first()
     if not test:
         raise HTTPException(status_code=404, detail="Test not found")
+
+    if current_user.role == "student":
+        if test.id not in _get_student_accessible_test_ids(current_user, db):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied: You are not authorized to view this assessment."
+            )
+    elif current_user.role == "trainer":
+        if not check_trainer_test_access(current_user, test, db):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied: You are not authorized to view this assessment."
+            )
+
     return test
 
 @router.post("/tests", response_model=schemas.Test)
@@ -55,8 +143,15 @@ def create_test(
     current_user: models.User = Depends(require_roles("admin", "institution", "trainer"))
 ):
     test_id = test.get("id") or models.generate_uuid("test-")
-    author_id = test.get("createdBy") or test.get("authorId") or current_user.id
+    if current_user.role == "trainer":
+        author_id = current_user.id
+    else:
+        author_id = test.get("createdBy") or test.get("authorId") or current_user.id
     now = models.get_utc_now()
+
+    questionIds = test.get("questionIds", []) or []
+    if current_user.role == "trainer":
+        _verify_trainer_question_ids_access(current_user, questionIds, db)
     
     profile = db.query(models.ProctoringProfile).first()
     
@@ -70,7 +165,7 @@ def create_test(
         courseId=test.get("courseId"),
         topicId=test.get("topicId"),
         passingPercentage=test.get("passingPercentage"),
-        totalMarks=float(test.get("totalMarks", 0.0)),
+        totalMarks=float(test.get("totalMarks") or 0.0),
         authorId=author_id,
         status=test.get("status", "Draft"),
         proctoringProfileId=test.get("proctoringProfileId") or (profile.id if profile else None),
@@ -80,7 +175,6 @@ def create_test(
     db.add(db_test)
     
     # Handle question mappings
-    questionIds = test.get("questionIds", [])
     for i, qid in enumerate(questionIds):
         db.add(models.TestQuestion(testId=test_id, questionId=qid, orderIndex=i))
         
@@ -116,9 +210,12 @@ def update_test(
         db_test.settings_json = json.dumps(test["settings"]) if test["settings"] is not None else None
         
     if "questionIds" in test:
+        new_qids = test["questionIds"] or []
+        if current_user.role == "trainer":
+            _verify_trainer_question_ids_access(current_user, new_qids, db)
         # Replace mapping
         db.query(models.TestQuestion).filter(models.TestQuestion.testId == test_id).delete()
-        for i, qid in enumerate(test["questionIds"]):
+        for i, qid in enumerate(new_qids):
             db.add(models.TestQuestion(testId=test_id, questionId=qid, orderIndex=i))
 
     db.commit()
@@ -167,6 +264,12 @@ def clone_test(
     orig = db.query(models.Test).filter(models.Test.id == test_id).first()
     if not orig:
         raise HTTPException(status_code=404, detail="Test not found")
+
+    if current_user.role == "trainer" and not check_trainer_test_access(current_user, orig, db):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: You are not authorized to clone this assessment."
+        )
         
     custom_title = (payload or {}).get("title") or f"{orig.title} (Copy)"
     new_id = models.generate_uuid("test-")
@@ -206,6 +309,12 @@ def reconduct_test(
     if not orig:
         raise HTTPException(status_code=404, detail="Test not found")
 
+    if current_user.role == "trainer" and not check_trainer_test_access(current_user, orig, db):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: You are not authorized to reconduct this assessment."
+        )
+
     target_test_id = test_id
     cloned_test_obj = None
 
@@ -222,7 +331,7 @@ def reconduct_test(
             passingPercentage=orig.passingPercentage,
             totalMarks=orig.totalMarks,
             authorId=current_user.id,
-            status="Draft",
+            status="Published",
             proctoringProfileId=orig.proctoringProfileId,
             settings_json=orig.settings_json,
             createdAt=now
@@ -234,13 +343,17 @@ def reconduct_test(
 
     # Create schedule
     s_id = models.generate_uuid("sch-")
+    start_val = payload.get("startTime") or models.get_utc_now()
+    end_val = payload.get("endTime") or (
+        datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=2)
+    ).isoformat()
     sched = models.Schedule(
         id=s_id,
         testId=target_test_id,
-        startTime=payload.get("startTime", models.get_utc_now()),
-        endTime=payload.get("endTime", models.get_utc_now()),
-        durationMinutes=payload.get("durationMinutes", 60),
-        attemptsAllowed=payload.get("attemptsAllowed", 1)
+        startTime=start_val,
+        endTime=end_val,
+        durationMinutes=payload.get("durationMinutes") or 60,
+        attemptsAllowed=int(payload.get("attemptsAllowed") or 1)
     )
     db.add(sched)
 
@@ -272,8 +385,8 @@ def reconduct_test(
         db.refresh(cloned_test_obj)
 
     return {
-        "schedule": sched,
-        "clonedTest": cloned_test_obj,
+        "schedule": schemas.Schedule.model_validate(sched),
+        "clonedTest": schemas.Test.model_validate(cloned_test_obj) if cloned_test_obj else None,
         "message": "Test reconducted and scheduled successfully."
     }
 
@@ -284,6 +397,19 @@ def get_test_schedules(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user)
 ):
+    test = db.query(models.Test).filter(models.Test.id == test_id).first()
+    if not test:
+        raise HTTPException(status_code=404, detail="Test not found")
+
+    if current_user.role == "trainer":
+        if not check_trainer_test_access(current_user, test, db):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    elif current_user.role == "student":
+        if (test.status or "").lower() != "published":
+            return []
+        all_scheds = db.query(models.Schedule).filter(models.Schedule.testId == test_id).all()
+        return [s for s in all_scheds if _is_schedule_assigned_to_student(s, current_user, db)]
+
     return db.query(models.Schedule).filter(models.Schedule.testId == test_id).all()
 
 @router.get("/schedules", response_model=Union[schemas.PaginatedResponse[schemas.Schedule], List[schemas.Schedule]])
@@ -293,7 +419,24 @@ def get_schedules(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user)
 ):
+    if current_user.role == "student":
+        pub_scheds = db.query(models.Schedule).join(
+            models.Test, models.Schedule.testId == models.Test.id
+        ).filter(models.Test.status.ilike("published")).all()
+        authorized = [s for s in pub_scheds if _is_schedule_assigned_to_student(s, current_user, db)]
+        if page is not None:
+            p = max(1, page)
+            l = max(1, limit) if limit else 50
+            return {"data": authorized[(p - 1) * l : p * l], "total": len(authorized), "page": p, "limit": l}
+        return authorized
+
     query = db.query(models.Schedule)
+    if current_user.role == "trainer":
+        auth_test_ids = get_authorized_test_ids_for_trainer(current_user, db)
+        if not auth_test_ids:
+            return {"data": [], "total": 0, "page": max(1, page), "limit": max(1, limit) if limit else 50} if page is not None else []
+        query = query.filter(models.Schedule.testId.in_(auth_test_ids))
+
     if page is not None:
         p = max(1, page)
         l = max(1, limit) if limit else 50
@@ -311,6 +454,15 @@ def get_schedule(
     sched = db.query(models.Schedule).filter(models.Schedule.id == schedule_id).first()
     if not sched:
         raise HTTPException(status_code=404, detail="Schedule not found")
+
+    if current_user.role == "student":
+        test = sched.test
+        if not test or (test.status or "").lower() != "published" or not _is_schedule_assigned_to_student(sched, current_user, db):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    elif current_user.role == "trainer":
+        if not check_trainer_test_access(current_user, sched.test, db, schedule=sched):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
     return sched
 
 @router.post("/schedules", response_model=schemas.Schedule)
@@ -331,14 +483,30 @@ def create_schedule(
                 detail="Access denied: You are not authorized to schedule this assessment."
             )
 
+    start_time = sched.get("startTime")
+    end_time = sched.get("endTime")
+    if not start_time or not end_time or not isinstance(start_time, str) or not isinstance(end_time, str):
+        raise HTTPException(status_code=400, detail="Valid startTime and endTime are required.")
+    start_dt = models.parse_utc_iso(start_time)
+    end_dt = models.parse_utc_iso(end_time)
+    if start_dt and end_dt and end_dt <= start_dt:
+        raise HTTPException(status_code=400, detail="endTime must be after startTime.")
+
+    try:
+        attempts_allowed = int(sched.get("attemptsAllowed") if sched.get("attemptsAllowed") is not None else 1)
+        if attempts_allowed < 1:
+            raise ValueError("attemptsAllowed must be >= 1")
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="attemptsAllowed must be a positive integer.")
+
     s_id = sched.get("id") or models.generate_uuid("sch-")
     db_sched = models.Schedule(
         id=s_id,
         testId=test_id,
-        startTime=sched.get("startTime"),
-        endTime=sched.get("endTime"),
+        startTime=start_time,
+        endTime=end_time,
         durationMinutes=sched.get("durationMinutes"),
-        attemptsAllowed=int(sched.get("attemptsAllowed", 1))
+        attemptsAllowed=attempts_allowed
     )
     db.add(db_sched)
     
@@ -386,14 +554,26 @@ def update_schedule(
                 detail="Access denied: You are not authorized to update this schedule."
             )
 
+    if "testId" in payload and payload["testId"] != db_sched.testId:
+        target_test = db.query(models.Test).filter(models.Test.id == payload["testId"]).first()
+        if not target_test:
+            raise HTTPException(status_code=404, detail="Target test not found")
+        if current_user.role == "trainer" and not check_trainer_test_access(current_user, target_test, db):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied: You are not authorized to reassign this schedule to the target assessment."
+            )
+
     for k in ["testId", "startTime", "endTime", "durationMinutes", "attemptsAllowed"]:
         if k in payload:
             setattr(db_sched, k, payload[k])
             
-    if "assignedBatch" in payload or "assignedStudents" in payload:
-        db.query(models.ScheduleAssignment).filter(models.ScheduleAssignment.scheduleId == schedule_id).delete()
+    if "assignedBatch" in payload:
+        db.query(models.ScheduleAssignment).filter(
+            models.ScheduleAssignment.scheduleId == schedule_id,
+            models.ScheduleAssignment.assigneeType.ilike("batch")
+        ).delete(synchronize_session=False)
         assigned_batch = payload.get("assignedBatch")
-        assigned_students = payload.get("assignedStudents", [])
         if assigned_batch and assigned_batch != "all":
             batch = db.query(models.Batch).filter(models.Batch.name == assigned_batch).first()
             b_id = batch.id if batch else assigned_batch
@@ -403,14 +583,20 @@ def update_schedule(
                 assigneeType="batch",
                 assigneeId=b_id
             ))
-        if assigned_students:
-            for st_id in assigned_students:
-                db.add(models.ScheduleAssignment(
-                    id=models.generate_uuid("sa-"),
-                    scheduleId=schedule_id,
-                    assigneeType="student",
-                    assigneeId=st_id
-                ))
+
+    if "assignedStudents" in payload:
+        db.query(models.ScheduleAssignment).filter(
+            models.ScheduleAssignment.scheduleId == schedule_id,
+            models.ScheduleAssignment.assigneeType.ilike("student")
+        ).delete(synchronize_session=False)
+        assigned_students = payload.get("assignedStudents") or []
+        for st_id in assigned_students:
+            db.add(models.ScheduleAssignment(
+                id=models.generate_uuid("sa-"),
+                scheduleId=schedule_id,
+                assigneeType="student",
+                assigneeId=st_id
+            ))
 
     db.commit()
     db.refresh(db_sched)
@@ -490,12 +676,6 @@ def get_schedule_attendance(
 
     for st in students:
         att = attempts_by_student.get(st.id)
-        if not att and sched.testId:
-            att = db.query(models.Attempt).filter(
-                models.Attempt.studentId == st.id,
-                models.Attempt.scheduleId == None,
-                models.Attempt.testId == sched.testId
-            ).first()
 
         status_str = "missed"
         score = None
@@ -576,17 +756,21 @@ def extend_schedule(
 
     now = datetime.datetime.now(datetime.timezone.utc)
     
-    # Compute target end time
+    # Compute target end time safely (avoids naive vs aware datetime TypeError and invalid ints)
     if new_end_time:
+        if not isinstance(new_end_time, str) or not models.parse_utc_iso(new_end_time):
+            raise HTTPException(status_code=400, detail="Invalid newEndTime format.")
         target_end_iso = new_end_time
-    elif extension_minutes:
+    elif extension_minutes is not None:
         try:
-            curr_end = datetime.datetime.fromisoformat(sched.endTime.replace("Z", "+00:00"))
-            base_time = max(now, curr_end)
-            new_end = base_time + datetime.timedelta(minutes=int(extension_minutes))
-            target_end_iso = new_end.isoformat()
-        except Exception:
-            target_end_iso = (now + datetime.timedelta(minutes=int(extension_minutes))).isoformat()
+            ext_mins = int(extension_minutes)
+            if ext_mins <= 0:
+                raise ValueError("extensionMinutes must be positive")
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=400, detail="extensionMinutes must be a positive integer.")
+        curr_end = models.parse_utc_iso(sched.endTime)
+        base_time = max(now, curr_end) if curr_end else now
+        target_end_iso = (base_time + datetime.timedelta(minutes=ext_mins)).isoformat()
     else:
         target_end_iso = (now + datetime.timedelta(minutes=60)).isoformat()
 
@@ -614,7 +798,12 @@ def extend_schedule(
         target_student_ids = [s_id for s_id in all_eligible_ids if s_id not in submitted_ids]
 
     # Mode 1: Dedicated makeup session for target students
-    if create_makeup_session and target_student_ids:
+    if create_makeup_session:
+        if not target_student_ids:
+            raise HTTPException(
+                status_code=400,
+                detail="No eligible missed or selected students found for a makeup session."
+            )
         new_sched_id = models.generate_uuid("sch-")
         new_sched = models.Schedule(
             id=new_sched_id,
@@ -650,7 +839,7 @@ def extend_schedule(
         db.commit()
         db.refresh(new_sched)
         return {
-            "schedule": new_sched,
+            "schedule": schemas.Schedule.model_validate(new_sched),
             "isMakeupSession": True,
             "targetStudentsCount": len(target_student_ids),
             "message": f"Makeup session created successfully for {len(target_student_ids)} missed student(s) until {target_end_iso[:16].replace('T', ' ')}."
@@ -678,7 +867,7 @@ def extend_schedule(
     db.commit()
     db.refresh(sched)
     return {
-        "schedule": sched,
+        "schedule": schemas.Schedule.model_validate(sched),
         "isMakeupSession": False,
         "targetStudentsCount": len(target_student_ids) if target_student_ids else None,
         "message": f"Session window extended successfully until {target_end_iso[:16].replace('T', ' ')}."

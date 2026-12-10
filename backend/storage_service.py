@@ -101,9 +101,9 @@ def save_snapshot(attempt_id: str, data: bytes) -> Tuple[str, str]:
     storage_root = get_storage_root()
     attempt_dir = os.path.join(storage_root, clean_attempt_id)
     
-    # Path traversal assertion
+    # Path traversal assertion using os.path.commonpath
     real_attempt_dir = os.path.realpath(attempt_dir)
-    if not real_attempt_dir.startswith(storage_root):
+    if os.path.commonpath([storage_root, real_attempt_dir]) != storage_root:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Path traversal detected."
@@ -139,7 +139,7 @@ def get_snapshot_path(attempt_id: str, filename: str) -> Optional[str]:
     real_target = os.path.realpath(target_path)
 
     # Guard against symlinks or directory escapes
-    if not real_target.startswith(storage_root):
+    if os.path.commonpath([storage_root, real_target]) != storage_root:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Path traversal attempt blocked."
@@ -161,7 +161,7 @@ def delete_attempt_snapshots(attempt_id: str) -> int:
     attempt_dir = os.path.join(storage_root, clean_attempt_id)
     real_attempt_dir = os.path.realpath(attempt_dir)
 
-    if not real_attempt_dir.startswith(storage_root):
+    if os.path.commonpath([storage_root, real_attempt_dir]) != storage_root:
         return 0
 
     if not os.path.isdir(real_attempt_dir):
@@ -188,7 +188,7 @@ def list_attempt_snapshots(attempt_id: str) -> list:
     attempt_dir = os.path.join(storage_root, clean_attempt_id)
     real_attempt_dir = os.path.realpath(attempt_dir)
 
-    if not real_attempt_dir.startswith(storage_root) or not os.path.isdir(real_attempt_dir):
+    if os.path.commonpath([storage_root, real_attempt_dir]) != storage_root or not os.path.isdir(real_attempt_dir):
         return []
 
     return [f for f in os.listdir(real_attempt_dir) if os.path.isfile(os.path.join(real_attempt_dir, f))]

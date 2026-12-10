@@ -22,15 +22,16 @@ export const StudentLogin = () => {
     e.preventDefault();
     setIsLoading(true);
     try {
-      const user = await authService.login(studentId, password);
+      const user = await authService.login(studentId, password, 'student');
       if (user && user.role === 'student') {
         login(user);
         navigate('/student/dashboard');
       } else {
-        toast('Invalid credentials', 'error');
+        authService.logout();
+        toast('Authorized students only', 'error');
       }
-    } catch (error) {
-      toast('Invalid credentials', 'error');
+    } catch (error: any) {
+      toast(error?.message || 'Invalid credentials', 'error');
     } finally {
       setIsLoading(false);
     }
@@ -137,8 +138,8 @@ export const StudentLogin = () => {
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-0 top-0 bottom-0 w-12 flex items-center justify-center text-slate-400 hover:text-slate-600 transition-colors"
-                  tabIndex={-1}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-0 top-0 bottom-0 w-12 flex items-center justify-center text-slate-400 hover:text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-r-xl transition-colors"
                 >
                   {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>

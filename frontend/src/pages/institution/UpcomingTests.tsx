@@ -49,14 +49,15 @@ export const InstitutionUpcomingTests = () => {
     fetchData();
   }, []);
 
-  const now = new Date().toISOString();
-
-  const scheduledItems = useMemo(() =>
-    schedules.map((s) => {
+  const scheduledItems = useMemo(() => {
+    const nowMs = Date.now();
+    return schedules.map((s) => {
       const test = tests.find((t) => t.id === s.testId);
-      const isLive = now >= s.startTime && now <= s.endTime;
-      const isUpcoming = now < s.startTime;
-      const isPast = now > s.endTime;
+      const startMs = Date.parse(s.startTime);
+      const endMs = Date.parse(s.endTime);
+      const isLive = !Number.isNaN(startMs) && !Number.isNaN(endMs) && nowMs >= startMs && nowMs <= endMs;
+      const isUpcoming = !Number.isNaN(startMs) && nowMs < startMs;
+      const isPast = !Number.isNaN(endMs) && nowMs > endMs;
 
       return {
         schedule: s,
@@ -75,9 +76,8 @@ export const InstitutionUpcomingTests = () => {
         isUpcoming,
         isPast
       };
-    }),
-    [schedules, tests, now]
-  );
+    });
+  }, [schedules, tests]);
 
   // Stats
   const liveCount = scheduledItems.filter(i => i.isLive).length;

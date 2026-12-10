@@ -37,10 +37,12 @@ export const TestDetails = () => {
             const schedData = await testService.getTestSchedule(id, queryScheduleId);
             setSchedule(schedData || null);
             if (schedData) {
-              const now = new Date().toISOString();
-              if (now < schedData.startTime) {
+              const nowMs = Date.now();
+              const startMs = Date.parse(schedData.startTime);
+              const endMs = Date.parse(schedData.endTime);
+              if (!Number.isNaN(startMs) && nowMs < startMs) {
                 setScheduleStatus('future');
-              } else if (now > schedData.endTime) {
+              } else if (!Number.isNaN(endMs) && nowMs > endMs) {
                 setScheduleStatus('expired');
               } else {
                 setScheduleStatus('active');
@@ -66,13 +68,15 @@ export const TestDetails = () => {
     if (!user?.id || !test?.id) return;
     
     // Double check schedule
-    const now = new Date().toISOString();
+    const nowMs = Date.now();
     if (schedule) {
-      if (now < schedule.startTime) {
+      const startMs = Date.parse(schedule.startTime);
+      const endMs = Date.parse(schedule.endTime);
+      if (!Number.isNaN(startMs) && nowMs < startMs) {
         toast('This test has not started yet', 'error');
         return;
       }
-      if (now > schedule.endTime) {
+      if (!Number.isNaN(endMs) && nowMs > endMs) {
         toast('This test has expired', 'error');
         return;
       }

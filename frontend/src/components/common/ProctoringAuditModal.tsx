@@ -31,8 +31,15 @@ export const SecureSnapshotImage: React.FC<SecureSnapshotImageProps> = ({ src, a
     setLoading(true);
     setError(false);
 
+    // Normalize relative /api/... URLs when Axios baseURL already ends with /api to avoid /api/api/... 404s
+    const baseUrl = (api.defaults.baseURL || '').replace(/\/+$/, '');
+    const normalizedSrc =
+      baseUrl.endsWith('/api') && src.startsWith('/api/')
+        ? src.slice(4)
+        : src;
+
     // Fetch via authenticated Axios client (attaches Authorization: Bearer without query-string tokens)
-    api.get(src, { responseType: 'blob' })
+    api.get(normalizedSrc, { responseType: 'blob' })
       .then((res) => {
         if (!active) return;
         createdUrl = URL.createObjectURL(res.data);

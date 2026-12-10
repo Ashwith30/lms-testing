@@ -39,7 +39,7 @@ export const StudentSidebar = () => {
   ];
 
   const linkClasses = ({ isActive }: { isActive: boolean }) => cn(
-    "flex items-center px-3.5 py-2.5 text-[13px] font-medium rounded-xl transition-all duration-150 group outline-none focus:outline-none",
+    "flex items-center px-3.5 py-2.5 text-[13px] font-medium rounded-xl transition-all duration-150 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500",
     isActive 
       ? "bg-blue-50 text-blue-600 font-semibold" 
       : "text-slate-600 hover:bg-slate-100/70 hover:text-slate-900"
@@ -74,7 +74,7 @@ export const StudentSidebar = () => {
       <div className="p-3 border-t border-slate-200/80">
         <button
           onClick={handleLogout}
-          className="flex items-center w-full px-3.5 py-2.5 text-[13px] font-medium text-slate-500 rounded-xl hover:bg-red-50 hover:text-red-600 transition-all duration-150 group cursor-pointer outline-none focus:outline-none"
+          className="flex items-center w-full px-3.5 py-2.5 text-[13px] font-medium text-slate-500 rounded-xl hover:bg-red-50 hover:text-red-600 transition-all duration-150 group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
         >
           <LogOut className="mr-2.5 h-[18px] w-[18px] flex-shrink-0 opacity-60 group-hover:opacity-100" />
           Log out

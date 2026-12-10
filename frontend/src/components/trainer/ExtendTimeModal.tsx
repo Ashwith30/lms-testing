@@ -173,7 +173,7 @@ export const ExtendTimeModal: React.FC<ExtendTimeModalProps> = ({
       const res = await testService.extendSchedule(schedule.id, {
         newEndTime: endDateTime.toISOString(),
         mode: targetMode,
-        selectedStudentIds: targetMode === 'selected_students' ? selectedStudentIds : (targetMode === 'missed_only' ? selectedStudentIds : undefined),
+        selectedStudentIds: targetMode === 'selected_students' ? selectedStudentIds : undefined,
         createMakeupSession,
         resetIncompleteAttempts
       });
@@ -208,7 +208,12 @@ export const ExtendTimeModal: React.FC<ExtendTimeModalProps> = ({
   const isCurrentlyLive = new Date(schedule.startTime) <= now && new Date(schedule.endTime) >= now;
 
   const modalContent = (
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-6 overflow-y-auto bg-slate-900/60 backdrop-blur-sm animate-fade-in">
+    <div
+      className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-6 overflow-y-auto bg-slate-900/60 backdrop-blur-sm animate-fade-in"
+      role="dialog"
+      aria-modal="true"
+      onClick={onClose}
+    >
       <div 
         className="relative bg-white rounded-2xl shadow-2xl border border-slate-200/90 max-w-xl w-full flex flex-col max-h-[92vh] overflow-hidden my-auto"
         onClick={(e) => e.stopPropagation()}

@@ -147,8 +147,8 @@ export const StudentResults = () => {
                               </span>
                             </td>
                             <td className="px-6 py-4 text-right">
-                              <Link to={`/student/results/${result.test.id}`}>
-                                <Button variant="ghost" size="sm" className="opacity-0 group-hover:opacity-100 transition-opacity">
+                              <Link to={`/student/results/${result.id}`}>
+                                <Button variant="ghost" size="sm" className="opacity-100 sm:opacity-80 group-hover:opacity-100 focus:opacity-100 transition-opacity">
                                   <Eye className="mr-1.5 h-4 w-4 text-slate-400 group-hover:text-slate-600" />
                                   Review
                                 </Button>
@@ -163,7 +163,7 @@ export const StudentResults = () => {
                   {/* Mobile Card View */}
                   <div className="sm:hidden divide-y divide-slate-100 bg-white">
                     {results.map((result) => (
-                      <Link key={result.id} to={`/student/results/${result.test.id}`} className="block p-4 hover:bg-slate-50 transition-colors">
+                      <Link key={result.id} to={`/student/results/${result.id}`} className="block p-4 hover:bg-slate-50 transition-colors">
                         <div className="flex items-start justify-between gap-3 mb-2">
                           <div className="flex-1 min-w-0">
                             <p className="font-semibold text-slate-900 text-sm truncate">{result.test.title}</p>

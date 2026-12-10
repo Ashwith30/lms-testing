@@ -53,10 +53,11 @@ export const ProctoringOverlay: React.FC<ProctoringOverlayProps> = ({
 
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    // Draw detected object bounding boxes
+    // Draw detected object bounding boxes (mirror X coordinates to match -scale-x-100 video while keeping text readable)
     predictions.forEach(p => {
-      const [x, y, width, height] = p.bbox;
-      const isPhone = p.class === 'cell phone' || p.class === 'remote';
+      const [rawX, y, width, height] = p.bbox;
+      const x = Math.max(0, canvas.width - rawX - width);
+      const isPhone = p.class === 'cell phone';
       const isPerson = p.class === 'person';
 
       if (isPhone) {
@@ -118,10 +119,10 @@ export const ProctoringOverlay: React.FC<ProctoringOverlayProps> = ({
           className={`w-full h-full object-cover transform -scale-x-100 ${!cameraActive ? 'opacity-0' : 'opacity-100'}`}
         />
 
-        {/* AI Real-time Bounding Boxes Overlay */}
+        {/* AI Real-time Bounding Boxes Overlay (un-mirrored canvas so labels read left-to-right) */}
         <canvas
           ref={canvasRef}
-          className="absolute inset-0 w-full h-full object-cover transform -scale-x-100 pointer-events-none"
+          className="absolute inset-0 w-full h-full object-cover pointer-events-none"
         />
 
         {!cameraActive && (

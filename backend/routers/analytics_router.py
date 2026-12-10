@@ -2,12 +2,12 @@ import json
 import datetime
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
-from sqlalchemy import func, case, desc
+from sqlalchemy import func, case, desc, or_
 from typing import List, Dict, Any, Optional
 import models
 import schemas
 from database import get_db
-from auth import get_current_user, require_roles
+from auth import get_current_user, require_roles, get_authorized_test_ids_for_trainer
 
 router = APIRouter(tags=["analytics"])
 
@@ -47,7 +47,7 @@ def get_student_dashboard_data(
 
     for s in all_schedules:
         test = all_tests.get(s.testId)
-        if not test or test.status.lower() == "archived":
+        if not test or (test.status or "").lower() != "published":
             continue
 
         # Check if student is assigned
@@ -55,8 +55,8 @@ def get_student_dashboard_data(
         assigned_batch = s.assignedBatch
         assigned_students = s.assignedStudents
 
-        if assigned_batch and assigned_batch != "all":
-            if student_batch and student_batch.lower() != assigned_batch.lower():
+        if assigned_batch and str(assigned_batch).strip().lower() != "all":
+            if not student_batch or student_batch.strip().lower() != str(assigned_batch).strip().lower():
                 is_assigned = False
         if assigned_students and len(assigned_students) > 0 and "all" not in assigned_students:
             if student_id not in assigned_students:
@@ -298,7 +298,13 @@ def get_trainer_analytics(
             models.Attempt.percentage.isnot(None)
         ).order_by(models.Attempt.percentage).all()
         sorted_scores = [float(r[0]) for r in score_rows]
-        median_score = sorted_scores[len(sorted_scores) // 2] if sorted_scores else 0.0
+        n_scores = len(sorted_scores)
+        if n_scores == 0:
+            median_score = 0.0
+        elif n_scores % 2 == 1:
+            median_score = sorted_scores[n_scores // 2]
+        else:
+            median_score = round((sorted_scores[n_scores // 2 - 1] + sorted_scores[n_scores // 2]) / 2.0, 1)
     else:
         median_score = 0.0
 
@@ -391,7 +397,27 @@ def get_trainer_analytics(
                 }
             }
 
-    questions = db.query(models.Question).all()
+    if current_user.role == "trainer":
+        auth_test_ids = get_authorized_test_ids_for_trainer(current_user, db)
+        auth_test_qids = set()
+        if auth_test_ids:
+            auth_test_qids = {
+                r[0] for r in db.query(models.TestQuestion.questionId).filter(
+                    models.TestQuestion.testId.in_(auth_test_ids)
+                ).all()
+            }
+        q_query = db.query(models.Question).outerjoin(
+            models.QuestionBank, models.Question.questionBankId == models.QuestionBank.id
+        )
+        filters = [
+            models.QuestionBank.ownerId == current_user.id,
+            models.QuestionBank.isPublic == True
+        ]
+        if auth_test_qids:
+            filters.append(models.Question.id.in_(auth_test_qids))
+        questions = q_query.filter(or_(*filters)).all()
+    else:
+        questions = db.query(models.Question).all()
 
     question_analysis = []
     category_map = {}
@@ -403,14 +429,16 @@ def get_trainer_analytics(
         skipped_ans_count = q_stat["skipped"]
         wrong_ans_count = max(0, total_ans - correct_ans_count - skipped_ans_count)
 
-        correct_rate = round((correct_ans_count / total_ans) * 100, 1) if total_ans > 0 else 75.0
-        wrong_rate = round((wrong_ans_count / total_ans) * 100, 1) if total_ans > 0 else 20.0
-        skip_rate = round((skipped_ans_count / total_ans) * 100, 1) if total_ans > 0 else 5.0
+        correct_rate = round((correct_ans_count / total_ans) * 100, 1) if total_ans > 0 else 0.0
+        wrong_rate = round((wrong_ans_count / total_ans) * 100, 1) if total_ans > 0 else 0.0
+        skip_rate = round((skipped_ans_count / total_ans) * 100, 1) if total_ans > 0 else 0.0
 
         cat = q.category or "General"
         if cat not in category_map:
-            category_map[cat] = {"totalAccuracy": 0.0, "count": 0}
-        category_map[cat]["totalAccuracy"] += correct_rate
+            category_map[cat] = {"totalAccuracy": 0.0, "count": 0, "answeredQuestions": 0}
+        if total_ans > 0:
+            category_map[cat]["totalAccuracy"] += correct_rate
+            category_map[cat]["answeredQuestions"] += 1
         category_map[cat]["count"] += 1
 
         question_analysis.append({
@@ -427,7 +455,7 @@ def get_trainer_analytics(
 
     category_performance = []
     for cat_name, info in category_map.items():
-        avg_acc = round(info["totalAccuracy"] / info["count"], 1) if info["count"] > 0 else 75.0
+        avg_acc = round(info["totalAccuracy"] / info["answeredQuestions"], 1) if info["answeredQuestions"] > 0 else 0.0
         category_performance.append({
             "category": cat_name,
             "avgScore": avg_acc,

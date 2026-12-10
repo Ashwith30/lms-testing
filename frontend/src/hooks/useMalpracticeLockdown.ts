@@ -16,10 +16,19 @@ export const useMalpracticeLockdown = ({
   onViolationRef.current = onViolation;
 
   const lastViolationTimeRef = useRef<Record<string, number>>({});
+  const lastFocusViolationTimeRef = useRef<number>(0);
+  const blurTimerRef = useRef<number | null>(null);
 
-  // Debounced violation trigger helper to avoid duplicate triggers from linked events (e.g. blur + visibilitychange)
-  const triggerDebouncedViolation = (type: ViolationType, reason: string, debounceMs = 1500) => {
+  // Debounced violation trigger helper to avoid duplicate / triple-cascade triggers (e.g. blur + visibilitychange + fullscreen)
+  const triggerDebouncedViolation = (type: ViolationType, reason: string, debounceMs = 2000) => {
     const now = Date.now();
+    // Global cooldown across focus/switch events so 1 Alt+Tab never counts as multiple strikes
+    if (type === 'TAB_SWITCH' || type === 'WINDOW_BLUR' || type === 'APP_SWITCH_GESTURE') {
+      if (now - lastFocusViolationTimeRef.current < 3000) {
+        return;
+      }
+      lastFocusViolationTimeRef.current = now;
+    }
     const lastTime = lastViolationTimeRef.current[type] || 0;
     if (now - lastTime > debounceMs) {
       lastViolationTimeRef.current[type] = now;
@@ -39,12 +48,16 @@ export const useMalpracticeLockdown = ({
 
     // 2. Window Blur (Alt+Tab, 3-finger app switch, 4-finger desktop switch, clicking external screen)
     const handleWindowBlur = () => {
+      if (blurTimerRef.current !== null) {
+        window.clearTimeout(blurTimerRef.current);
+      }
       // Small timeout to confirm blur isn't inside same window
-      setTimeout(() => {
+      blurTimerRef.current = window.setTimeout(() => {
+        blurTimerRef.current = null;
         if (!document.hasFocus()) {
           triggerDebouncedViolation('WINDOW_BLUR', 'Window lost focus (Alt+Tab, trackpad app switch, or external click)');
         }
-      }, 50);
+      }, 150);
     };
 
     // 3. Trackpad & Touch Gestures (3-finger / 4-finger swipes & pinch-to-zoom)
@@ -113,8 +126,8 @@ export const useMalpracticeLockdown = ({
       const isCtrl = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
 
-      // F12 or F11
-      if (e.key === 'F12' || e.key === 'F11') {
+      // F12 DevTools (do not flag F11, which is standard fullscreen toggle)
+      if (e.key === 'F12') {
         e.preventDefault();
         e.stopPropagation();
         triggerDebouncedViolation('DEVTOOLS_OPEN', 'Developer tools shortcut attempt blocked', 2000);
@@ -124,14 +137,20 @@ export const useMalpracticeLockdown = ({
       // PrintScreen / Screenshot
       if (e.key === 'PrintScreen' || (e.shiftKey && isCtrl && key === 's')) {
         e.preventDefault();
-        try {
-          navigator.clipboard.writeText('');
-        } catch {}
+        navigator.clipboard?.writeText('').catch(() => {});
         triggerDebouncedViolation('SHORTCUT_BLOCKED', 'Screen capture shortcut blocked', 2000);
         return;
       }
 
       if (isCtrl) {
+        // Inspect DevTools: Ctrl+Shift+I, Ctrl+Shift+J, Ctrl+Shift+C, Ctrl+U (check before plain Ctrl+C)
+        if ((e.shiftKey && (key === 'i' || key === 'j' || key === 'c')) || key === 'u') {
+          e.preventDefault();
+          e.stopPropagation();
+          triggerDebouncedViolation('DEVTOOLS_OPEN', 'Inspect element shortcut blocked', 2000);
+          return;
+        }
+
         // Copy / Paste / Cut / Select all
         if (key === 'c' || key === 'v' || key === 'x' || key === 'a') {
           e.preventDefault();
@@ -155,14 +174,6 @@ export const useMalpracticeLockdown = ({
           triggerDebouncedViolation('SHORTCUT_BLOCKED', `Browser shortcut Ctrl+${key.toUpperCase()} blocked`, 2000);
           return;
         }
-
-        // Inspect DevTools: Ctrl+Shift+I, Ctrl+Shift+J, Ctrl+Shift+C, Ctrl+U
-        if (e.shiftKey && (key === 'i' || key === 'j' || key === 'c') || key === 'u') {
-          e.preventDefault();
-          e.stopPropagation();
-          triggerDebouncedViolation('DEVTOOLS_OPEN', 'Inspect element shortcut blocked', 2000);
-          return;
-        }
       }
     };
 
@@ -171,13 +182,13 @@ export const useMalpracticeLockdown = ({
     // Attach listeners
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('blur', handleWindowBlur);
-    document.addEventListener('touchstart', handleTouchStart, { passive: false });
-    document.addEventListener('touchmove', handleTouchMove, { passive: false });
-    document.addEventListener('gesturestart', handleGesture);
-    document.addEventListener('gesturechange', handleGesture);
     window.addEventListener('wheel', handleWheel, { passive: false });
-    // In lite mode, skip keyboard shortcut interception and clipboard blocking
+    // In lite mode (mobile/tablet), skip desktop keyboard/clipboard/multi-touch gesture blocking
     if (!liteMode) {
+      document.addEventListener('touchstart', handleTouchStart, { passive: false });
+      document.addEventListener('touchmove', handleTouchMove, { passive: false });
+      document.addEventListener('gesturestart', handleGesture);
+      document.addEventListener('gesturechange', handleGesture);
       document.addEventListener('contextmenu', handleContextMenu);
       document.addEventListener('selectstart', handleSelectStart);
       document.addEventListener('dragstart', handleDragStart);
@@ -188,14 +199,18 @@ export const useMalpracticeLockdown = ({
     }
 
     return () => {
+      if (blurTimerRef.current !== null) {
+        window.clearTimeout(blurTimerRef.current);
+        blurTimerRef.current = null;
+      }
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('blur', handleWindowBlur);
-      document.removeEventListener('touchstart', handleTouchStart);
-      document.removeEventListener('touchmove', handleTouchMove);
-      document.removeEventListener('gesturestart', handleGesture);
-      document.removeEventListener('gesturechange', handleGesture);
       window.removeEventListener('wheel', handleWheel);
       if (!liteMode) {
+        document.removeEventListener('touchstart', handleTouchStart);
+        document.removeEventListener('touchmove', handleTouchMove);
+        document.removeEventListener('gesturestart', handleGesture);
+        document.removeEventListener('gesturechange', handleGesture);
         document.removeEventListener('contextmenu', handleContextMenu);
         document.removeEventListener('selectstart', handleSelectStart);
         document.removeEventListener('dragstart', handleDragStart);

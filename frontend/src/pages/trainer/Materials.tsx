@@ -7,7 +7,18 @@ import { Card, CardContent } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { materialService } from '../../services/materialService';
 import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../context/ToastContext';
 import { Material } from '../../types';
+
+const isSafeExternalUrl = (url?: string): boolean => {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+};
 
 const TYPE_META: Record<Material['type'], { icon: React.ElementType; color: string; bg: string; label: string }> = {
   pdf:   { icon: FileText, color: 'text-red-600',    bg: 'bg-red-50',    label: 'PDF / Document' },
@@ -27,6 +38,7 @@ const EMPTY_FORM = {
 
 export const TrainerMaterials = () => {
   const { user } = useAuth();
+  const { toast } = useToast();
   const [materials, setMaterials] = useState<Material[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -52,22 +64,30 @@ export const TrainerMaterials = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user?.id) return;
+    if (form.type !== 'note') {
+      if (!form.url.trim() || !isSafeExternalUrl(form.url)) {
+        toast('Please provide a valid http:// or https:// URL', 'error');
+        return;
+      }
+    }
     setSaving(true);
     try {
       await materialService.createMaterial({
         title: form.title,
         description: form.description || undefined,
         type: form.type,
-        url: form.type !== 'note' ? form.url || undefined : undefined,
+        url: form.type !== 'note' ? form.url.trim() : undefined,
         content: form.type === 'note' ? form.content || undefined : undefined,
         uploadedBy: user.id,
         assignedBatch: form.assignedBatch || undefined,
       });
       setForm(EMPTY_FORM);
       setShowForm(false);
+      toast('Material created successfully', 'success');
       fetchMaterials();
-    } catch (e) {
+    } catch (e: any) {
       console.error(e);
+      toast(e?.response?.data?.detail || 'Failed to save material', 'error');
     } finally {
       setSaving(false);
     }
@@ -78,8 +98,9 @@ export const TrainerMaterials = () => {
     try {
       const updated = await materialService.toggleRelease(mat.id, !mat.isReleased);
       setMaterials(prev => prev.map(m => m.id === mat.id ? updated : m));
-    } catch (e) {
+    } catch (e: any) {
       console.error(e);
+      toast(e?.response?.data?.detail || 'Failed to update material visibility', 'error');
     } finally {
       setToggling(null);
     }
@@ -90,8 +111,10 @@ export const TrainerMaterials = () => {
     try {
       await materialService.deleteMaterial(id);
       setMaterials(prev => prev.filter(m => m.id !== id));
-    } catch (e) {
+      toast('Material deleted', 'success');
+    } catch (e: any) {
       console.error(e);
+      toast(e?.response?.data?.detail || 'Failed to delete material', 'error');
     }
   };
 
@@ -297,7 +320,7 @@ export const TrainerMaterials = () => {
                   </div>
 
                   <div className="flex items-center gap-2 flex-shrink-0">
-                    {mat.url && mat.type !== 'note' && (
+                    {isSafeExternalUrl(mat.url) && (mat.type || '').toLowerCase() !== 'note' && (
                       <a href={mat.url} target="_blank" rel="noopener noreferrer">
                         <Button variant="ghost" size="sm">
                           <ExternalLink className="h-4 w-4 text-slate-400" />

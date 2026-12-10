@@ -4,7 +4,7 @@ from typing import Tuple
 def validate_password(password: str) -> Tuple[bool, str]:
     """
     Validates password strength.
-    Requires at least 6 characters and at least one letter and one number.
+    Requires at least 8 characters and at least one letter and one number.
     Returns (is_valid, error_message).
     """
     if not password:
