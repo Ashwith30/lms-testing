@@ -24,9 +24,10 @@ export const TrainerAnalytics = () => {
     const fetchAnalytics = async () => {
       try {
         const res = await api.get('/analytics/trainer');
-        setData(res.data);
+        setData(res.data || { kpis: {}, categoryPerformance: [] });
       } catch (e) {
         console.error('Failed to load trainer analytics', e);
+        setData({ kpis: {}, categoryPerformance: [] });
       } finally {
         setIsLoading(false);
       }

@@ -623,7 +623,10 @@ export const TestAttempt = () => {
         if (!currentStatus || currentStatus === 'not_visited') {
           const newAnswers = {
             ...attempt.answers,
-            [qId]: { questionId: qId, selectedOption: null, ...attempt.answers[qId], status: 'visited' as const }
+            [qId]: {
+              ...(attempt.answers[qId] ?? { questionId: qId, selectedOption: null }),
+              status: 'visited' as const,
+            },
           };
           setAttempt({ ...attempt, answers: newAnswers });
           syncService.saveAnswerLocal(attempt.id, newAnswers);

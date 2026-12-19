@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:games": "npm --prefix ../games run build && rm -rf public/games-suite && mkdir -p public/games-suite && cp -R ../games/dist/. public/games-suite/",
     "lint": "oxlint",
     "test": "node --experimental-strip-types --test test/*.test.mjs",
     "preview": "vite preview"

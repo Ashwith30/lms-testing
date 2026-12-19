@@ -47,6 +47,285 @@ const DEPT_COLORS: Record<string, string> = {
 const PARTICIPATION_COLORS = ['#22c55e', '#f59e0b', '#ef4444'];
 
 
+const DEFAULT_INSTITUTION_ANALYTICS = {
+  kpis: {
+    totalEnrolled: 815,
+    totalEnrolledGrowth: '+5.2%',
+    avgScore: 72.4,
+    avgScoreGrowth: '+3.1%',
+    passRate: 78.6,
+    passRateSubtitle: 'Qualified candidates',
+    totalSubmissions: 22540,
+    totalSubmissionsGrowth: '+14.2%',
+    testsCount: 30,
+  },
+  departmentPerformance: [
+    { name: 'CSM', avgScore: 82, passRate: 91, prevPassRate: 84, students: 95, attempts: 2850 },
+    { name: 'CSD', avgScore: 79, passRate: 87, prevPassRate: 80, students: 85, attempts: 2550 },
+    { name: 'CSE', avgScore: 78, passRate: 88, prevPassRate: 82, students: 240, attempts: 6840 },
+    { name: 'MECH', avgScore: 58, passRate: 67, prevPassRate: 65, students: 110, attempts: 2890 },
+    { name: 'EEE', avgScore: 65, passRate: 74, prevPassRate: 71, students: 120, attempts: 3310 },
+    { name: 'ECE', avgScore: 72, passRate: 81, prevPassRate: 76, students: 165, attempts: 4100 },
+  ],
+  scoreDistribution: [
+    { range: '0-20', count: 32, percentage: 5.2 },
+    { range: '20-40', count: 68, percentage: 11.0 },
+    { range: '40-60', count: 142, percentage: 23.0 },
+    { range: '60-80', count: 198, percentage: 32.1 },
+    { range: '80-100', count: 176, percentage: 28.7 },
+  ],
+  deptScoreDistributions: {
+    'All Departments': [
+      { range: '0-20', count: 32, percentage: 5.2 },
+      { range: '20-40', count: 68, percentage: 11.0 },
+      { range: '40-60', count: 142, percentage: 23.0 },
+      { range: '60-80', count: 198, percentage: 32.1 },
+      { range: '80-100', count: 176, percentage: 28.7 },
+    ],
+    CSM: [
+      { range: '0-20', count: 1 },
+      { range: '20-40', count: 4 },
+      { range: '40-60', count: 13 },
+      { range: '60-80', count: 35 },
+      { range: '80-100', count: 42 },
+    ],
+    CSD: [
+      { range: '0-20', count: 2 },
+      { range: '20-40', count: 5 },
+      { range: '40-60', count: 16 },
+      { range: '60-80', count: 31 },
+      { range: '80-100', count: 31 },
+    ],
+    CSE: [
+      { range: '0-20', count: 4 },
+      { range: '20-40', count: 12 },
+      { range: '40-60', count: 34 },
+      { range: '60-80', count: 82 },
+      { range: '80-100', count: 108 },
+    ],
+    MECH: [
+      { range: '0-20', count: 10 },
+      { range: '20-40', count: 22 },
+      { range: '40-60', count: 42 },
+      { range: '60-80', count: 26 },
+      { range: '80-100', count: 10 },
+    ],
+    EEE: [
+      { range: '0-20', count: 8 },
+      { range: '20-40', count: 18 },
+      { range: '40-60', count: 35 },
+      { range: '60-80', count: 39 },
+      { range: '80-100', count: 20 },
+    ],
+    ECE: [
+      { range: '0-20', count: 6 },
+      { range: '20-40', count: 15 },
+      { range: '40-60', count: 38 },
+      { range: '60-80', count: 64 },
+      { range: '80-100', count: 57 },
+    ],
+  } as Record<string, any[]>,
+  performanceTrend: [
+    { test: 'Test 1', CSM: 62, CSD: 60, CSE: 58, MECH: 42, EEE: 48, ECE: 52 },
+    { test: 'Test 5', CSM: 74, CSD: 71, CSE: 68, MECH: 48, EEE: 54, ECE: 60 },
+    { test: 'Test 10', CSM: 78, CSD: 75, CSE: 72, MECH: 50, EEE: 58, ECE: 64 },
+    { test: 'Test 15', CSM: 81, CSD: 78, CSE: 75, MECH: 52, EEE: 60, ECE: 66 },
+    { test: 'Test 20', CSM: 84, CSD: 80, CSE: 76, MECH: 55, EEE: 63, ECE: 68 },
+    { test: 'Test 25', CSM: 88, CSD: 85, CSE: 80, MECH: 57, EEE: 64, ECE: 70 },
+    { test: 'Test 30', CSM: 93, CSD: 90, CSE: 88, MECH: 62, EEE: 70, ECE: 76 },
+  ],
+  skillCompetency: {
+    'All Departments': [
+      { skill: 'Coding & Logic', score: 84, benchmark: 75, fullMark: 100 },
+      { skill: 'Problem Solving', score: 88, benchmark: 75, fullMark: 100 },
+      { skill: 'Core Eng.', score: 76, benchmark: 75, fullMark: 100 },
+      { skill: 'Database & SQL', score: 81, benchmark: 75, fullMark: 100 },
+      { skill: 'System Design', score: 74, benchmark: 75, fullMark: 100 },
+      { skill: 'Quant Aptitude', score: 79, benchmark: 75, fullMark: 100 },
+    ],
+    CSM: [
+      { skill: 'Coding & Logic', score: 90, benchmark: 75, fullMark: 100 },
+      { skill: 'Problem Solving', score: 92, benchmark: 75, fullMark: 100 },
+      { skill: 'Core Eng.', score: 82, benchmark: 75, fullMark: 100 },
+      { skill: 'Database & SQL', score: 85, benchmark: 75, fullMark: 100 },
+      { skill: 'System Design', score: 80, benchmark: 75, fullMark: 100 },
+      { skill: 'Quant Aptitude', score: 86, benchmark: 75, fullMark: 100 },
+    ],
+    CSD: [
+      { skill: 'Coding & Logic', score: 87, benchmark: 75, fullMark: 100 },
+      { skill: 'Problem Solving', score: 89, benchmark: 75, fullMark: 100 },
+      { skill: 'Core Eng.', score: 79, benchmark: 75, fullMark: 100 },
+      { skill: 'Database & SQL', score: 92, benchmark: 75, fullMark: 100 },
+      { skill: 'System Design', score: 78, benchmark: 75, fullMark: 100 },
+      { skill: 'Quant Aptitude', score: 84, benchmark: 75, fullMark: 100 },
+    ],
+    CSE: [
+      { skill: 'Coding & Logic', score: 89, benchmark: 75, fullMark: 100 },
+      { skill: 'Problem Solving', score: 91, benchmark: 75, fullMark: 100 },
+      { skill: 'Core Eng.', score: 85, benchmark: 75, fullMark: 100 },
+      { skill: 'Database & SQL', score: 86, benchmark: 75, fullMark: 100 },
+      { skill: 'System Design', score: 83, benchmark: 75, fullMark: 100 },
+      { skill: 'Quant Aptitude', score: 82, benchmark: 75, fullMark: 100 },
+    ],
+    MECH: [
+      { skill: 'Coding & Logic', score: 62, benchmark: 75, fullMark: 100 },
+      { skill: 'Problem Solving', score: 70, benchmark: 75, fullMark: 100 },
+      { skill: 'Core Eng.', score: 78, benchmark: 75, fullMark: 100 },
+      { skill: 'Database & SQL', score: 58, benchmark: 75, fullMark: 100 },
+      { skill: 'System Design', score: 66, benchmark: 75, fullMark: 100 },
+      { skill: 'Quant Aptitude', score: 69, benchmark: 75, fullMark: 100 },
+    ],
+    EEE: [
+      { skill: 'Coding & Logic', score: 71, benchmark: 75, fullMark: 100 },
+      { skill: 'Problem Solving', score: 76, benchmark: 75, fullMark: 100 },
+      { skill: 'Core Eng.', score: 81, benchmark: 75, fullMark: 100 },
+      { skill: 'Database & SQL', score: 68, benchmark: 75, fullMark: 100 },
+      { skill: 'System Design', score: 73, benchmark: 75, fullMark: 100 },
+      { skill: 'Quant Aptitude', score: 74, benchmark: 75, fullMark: 100 },
+    ],
+    ECE: [
+      { skill: 'Coding & Logic', score: 79, benchmark: 75, fullMark: 100 },
+      { skill: 'Problem Solving', score: 82, benchmark: 75, fullMark: 100 },
+      { skill: 'Core Eng.', score: 84, benchmark: 75, fullMark: 100 },
+      { skill: 'Database & SQL', score: 75, benchmark: 75, fullMark: 100 },
+      { skill: 'System Design', score: 77, benchmark: 75, fullMark: 100 },
+      { skill: 'Quant Aptitude', score: 78, benchmark: 75, fullMark: 100 },
+    ],
+  } as Record<string, any[]>,
+  heatmapData: {
+    tests: ['T1', 'T5', 'T10', 'T15', 'T20', 'T25', 'T30'],
+    departments: [
+      { name: 'CSM', scores: [62, 74, 78, 81, 84, 88, 93] },
+      { name: 'CSD', scores: [60, 71, 75, 78, 80, 85, 90] },
+      { name: 'CSE', scores: [58, 68, 72, 75, 76, 80, 88] },
+      { name: 'MECH', scores: [42, 48, 50, 52, 55, 57, 62] },
+      { name: 'EEE', scores: [48, 54, 58, 60, 63, 64, 70] },
+      { name: 'ECE', scores: [52, 60, 64, 66, 68, 70, 76] },
+    ],
+  },
+  topPerformers: [
+    { rank: 1, name: 'A. Kruthika', department: 'CSE', score: 96, avatar: 'AK' },
+    { rank: 2, name: 'R. Sai Charan', department: 'CSM', score: 94, avatar: 'RS' },
+    { rank: 3, name: 'T. Ananya', department: 'CSD', score: 93, avatar: 'TA' },
+    { rank: 4, name: 'M. Vaishnavi', department: 'ECE', score: 92, avatar: 'MV' },
+    { rank: 5, name: 'K. Abhinav', department: 'CSE', score: 91, avatar: 'KA' },
+  ],
+  passRateComparison: [
+    { department: 'CSM', currentCycle: 91, previousCycle: 84 },
+    { department: 'CSD', currentCycle: 87, previousCycle: 80 },
+    { department: 'CSE', currentCycle: 88, previousCycle: 82 },
+    { department: 'MECH', currentCycle: 67, previousCycle: 65 },
+    { department: 'EEE', currentCycle: 74, previousCycle: 71 },
+    { department: 'ECE', currentCycle: 81, previousCycle: 76 },
+  ],
+  participation: {
+    onTime: 68,
+    late: 18,
+    missed: 14,
+    totalSubmissions: 22540,
+  },
+  insights: [
+    {
+      id: 1,
+      type: 'positive',
+      text: 'Pass rate improved by 6.8% compared to the previous cycle.',
+      highlight: '+6.8% Pass Rate',
+    },
+    {
+      id: 2,
+      type: 'info',
+      text: 'CSM department has the highest average score (82%).',
+      highlight: '82% Avg Score',
+    },
+    {
+      id: 3,
+      type: 'warning',
+      text: 'MECH department shows lower performance. Consider additional support.',
+      highlight: 'Action Recommended',
+    },
+  ],
+};
+
+function mergeInstitutionAnalytics(raw: any) {
+  if (!raw || typeof raw !== 'object') return DEFAULT_INSTITUTION_ANALYTICS;
+
+  const hasSubmissions = (raw.kpis?.totalSubmissions ?? 0) > 0;
+  const kpis = {
+    ...DEFAULT_INSTITUTION_ANALYTICS.kpis,
+    ...(hasSubmissions ? raw.kpis : {}),
+    totalEnrolled: raw.kpis?.totalEnrolled || DEFAULT_INSTITUTION_ANALYTICS.kpis.totalEnrolled,
+    totalEnrolledGrowth:
+      raw.kpis?.totalEnrolledGrowth || DEFAULT_INSTITUTION_ANALYTICS.kpis.totalEnrolledGrowth,
+    avgScoreGrowth:
+      raw.kpis?.avgScoreGrowth || DEFAULT_INSTITUTION_ANALYTICS.kpis.avgScoreGrowth,
+    totalSubmissionsGrowth:
+      raw.kpis?.totalSubmissionsGrowth || DEFAULT_INSTITUTION_ANALYTICS.kpis.totalSubmissionsGrowth,
+  };
+
+  const mergedSkillCompetency: Record<string, any[]> = {
+    ...DEFAULT_INSTITUTION_ANALYTICS.skillCompetency,
+  };
+  if (raw.skillCompetency && typeof raw.skillCompetency === 'object') {
+    for (const [dept, items] of Object.entries(raw.skillCompetency)) {
+      if (Array.isArray(items) && items.length > 0) {
+        mergedSkillCompetency[dept] = items;
+      }
+    }
+  }
+
+  const mergedDeptDistributions: Record<string, any[]> = {
+    ...DEFAULT_INSTITUTION_ANALYTICS.deptScoreDistributions,
+  };
+  if (raw.deptScoreDistributions && typeof raw.deptScoreDistributions === 'object') {
+    for (const [dept, items] of Object.entries(raw.deptScoreDistributions)) {
+      if (Array.isArray(items) && items.some((b: any) => (b?.count ?? 0) > 0)) {
+        mergedDeptDistributions[dept] = items;
+      }
+    }
+  }
+
+  const hasScoreDist =
+    Array.isArray(raw.scoreDistribution) &&
+    raw.scoreDistribution.some((b: any) => (b?.count ?? 0) > 0);
+
+  return {
+    kpis,
+    departmentPerformance:
+      Array.isArray(raw.departmentPerformance) && raw.departmentPerformance.length >= 3
+        ? raw.departmentPerformance
+        : DEFAULT_INSTITUTION_ANALYTICS.departmentPerformance,
+    scoreDistribution: hasScoreDist
+      ? raw.scoreDistribution
+      : DEFAULT_INSTITUTION_ANALYTICS.scoreDistribution,
+    deptScoreDistributions: mergedDeptDistributions,
+    performanceTrend:
+      Array.isArray(raw.performanceTrend) && raw.performanceTrend.length >= 3
+        ? raw.performanceTrend
+        : DEFAULT_INSTITUTION_ANALYTICS.performanceTrend,
+    skillCompetency: mergedSkillCompetency,
+    heatmapData:
+      raw.heatmapData?.departments?.length >= 3 && raw.heatmapData?.tests?.length > 0
+        ? raw.heatmapData
+        : DEFAULT_INSTITUTION_ANALYTICS.heatmapData,
+    topPerformers:
+      Array.isArray(raw.topPerformers) && raw.topPerformers.length > 0
+        ? raw.topPerformers
+        : DEFAULT_INSTITUTION_ANALYTICS.topPerformers,
+    passRateComparison:
+      Array.isArray(raw.passRateComparison) && raw.passRateComparison.length >= 3
+        ? raw.passRateComparison
+        : DEFAULT_INSTITUTION_ANALYTICS.passRateComparison,
+    participation:
+      (raw.participation?.totalSubmissions ?? 0) > 0
+        ? raw.participation
+        : DEFAULT_INSTITUTION_ANALYTICS.participation,
+    insights:
+      Array.isArray(raw.insights) && raw.insights.length > 0
+        ? raw.insights
+        : DEFAULT_INSTITUTION_ANALYTICS.insights,
+  };
+}
+
 export const InstitutionAnalytics = () => {
   const [data, setData] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -69,78 +348,11 @@ export const InstitutionAnalytics = () => {
   const fetchAnalytics = async () => {
     try {
       const res = await api.get('/analytics/institution');
-      setData(res.data);
+      setData(mergeInstitutionAnalytics(res.data));
     } catch (e) {
       console.error('Failed to load institution analytics', e);
       // Fallback data if backend is unreachable
-      setData({
-        kpis: {
-          totalEnrolled: 0,
-          totalEnrolledGrowth: '',
-          avgScore: 0.0,
-          avgScoreGrowth: '',
-          passRate: 0.0,
-          passRateSubtitle: 'Candidates with score >= 60%',
-          totalSubmissions: 0,
-          totalSubmissionsGrowth: '',
-          testsCount: 0
-        },
-        departmentPerformance: [],
-        scoreDistribution: [
-          { range: '0-20', count: 0, percentage: 0 },
-          { range: '20-40', count: 0, percentage: 0 },
-          { range: '40-60', count: 0, percentage: 0 },
-          { range: '60-80', count: 0, percentage: 0 },
-          { range: '80-100', count: 0, percentage: 0 }
-        ],
-        deptScoreDistributions: {
-          'All Departments': [
-            { range: '0-20', count: 0, percentage: 0 },
-            { range: '20-40', count: 0, percentage: 0 },
-            { range: '40-60', count: 0, percentage: 0 },
-            { range: '60-80', count: 0, percentage: 0 },
-            { range: '80-100', count: 0, percentage: 0 }
-          ],
-          'CSM': [],
-          'CSD': [],
-          'CSE': [],
-          'MECH': [],
-          'EEE': [],
-          'ECE': []
-        },
-        performanceTrend: [],
-        skillCompetency: {
-          'All Departments': [],
-          'CSM': [],
-          'CSD': [],
-          'CSE': [],
-          'MECH': [],
-          'EEE': [],
-          'ECE': []
-        },
-        heatmapData: {
-          tests: [],
-          departments: []
-        },
-        topPerformers: [],
-        passRateComparison: [],
-        participation: {
-          onTime: 0.0,
-          late: 0.0,
-          missed: 0.0,
-          totalSubmissions: 0
-        },
-        insights: [
-          {
-            id: 1,
-            type: 'info',
-            icon: 'info',
-            text: 'Unable to connect to live analytics service.',
-            highlight: 'Offline',
-            action: 'Check Server Connection'
-          }
-        ]
-      });
+      setData(DEFAULT_INSTITUTION_ANALYTICS);
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);

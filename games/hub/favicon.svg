@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <path
+      id="p-shape"
+      fill-rule="evenodd"
+      d="M 0 0 H 15 C 25.5 0 32 6.2 32 15.2 C 32 24.4 25.5 30.6 15 30.6 H 9.5 V 46 H 0 Z
+         M 9.5 8 V 22.6 H 14.5 C 19.6 22.6 22.5 19.6 22.5 15.2 C 22.5 10.9 19.6 8 14.5 8 Z"
+    />
+  </defs>
+  <g transform="translate(11.8, 9.0)">
+    <g transform="translate(0, 0) skewY(-14)">
+      <use href="#p-shape" fill="#3a6bb8" />
+    </g>
+    <g transform="translate(4.2, 2.5) skewY(-14)">
+      <use href="#p-shape" fill="#18b4e8" />
+    </g>
+    <g transform="translate(8.4, 5.0) skewY(-14)">
+      <use href="#p-shape" fill="#0976bb" />
+    </g>
+  </g>
+</svg>

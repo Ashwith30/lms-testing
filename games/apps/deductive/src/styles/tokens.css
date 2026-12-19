@@ -1,0 +1,68 @@
+@import '../../../../shared/foundation.css';
+
+:root {
+  /* Surfaces */
+  --bg-canvas: var(--arcade-canvas);
+  --bg-surface: #ffffff;
+  --bg-subtle: #ecf5f1;
+  --bg-subtle-hover: #def0e9;
+  --bg-target: #eff6ff;
+
+  /* Ink */
+  --ink-primary: var(--arcade-ink);
+  --ink-secondary: #3e526e;
+  --ink-muted: #526682;
+
+  /* Cobalt Blue Accent */
+  --accent: var(--arcade-cobalt);
+  --accent-hover: var(--arcade-cobalt-hover);
+  --accent-soft: #e0f0fb;
+  --accent-ink: #075f98;
+
+  /* Borders */
+  --border-subtle: #d4e0ee;
+  --border-strong: #6c88ae;
+  --border-grid: #a8cbbf;
+
+  /* Semantic feedback (always paired with icon + text) */
+  --success: #0f766e;
+  --success-ink: #065f46;
+  --success-bg: #ecfdf5;
+  --success-border: #6ee7b7;
+
+  --danger: #b91c1c;
+  --danger-ink: #991b1b;
+  --danger-bg: #fef2f2;
+  --danger-border: #fca5a5;
+
+  /* Typography */
+  --font-sans: var(--arcade-font);
+  --text-display: clamp(1.625rem, 2.5vw, 2.125rem);
+  --text-h2: 1.3125rem;
+  --text-h3: 1.0625rem;
+  --text-body: 1rem;
+  --text-sm: 0.875rem;
+  --text-xs: 0.8125rem;
+
+  /* Spacing scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  /* Radii */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+
+  /* Elevation */
+  --shadow-stage: 0 2px 8px rgba(15, 30, 54, 0.04), 0 12px 28px rgba(15, 30, 54, 0.05);
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --dur-press: 120ms;
+  --dur-ui: 160ms;
+}

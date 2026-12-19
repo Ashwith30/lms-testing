@@ -10,6 +10,7 @@ import {
   Users, 
   BarChart, 
   BookMarked,
+  Puzzle,
   Video,
   LogOut 
 } from 'lucide-react';
@@ -39,6 +40,7 @@ export const TrainerSidebar = () => {
     { label: 'Upload Questions',icon: Upload,          path: '/trainer/question-bank/upload' },
     { label: 'Analytics',       icon: BarChart,        path: '/trainer/analytics' },
     { label: 'Materials',       icon: BookMarked,      path: '/trainer/materials' },
+    { label: 'Quizzes',         icon: Puzzle,          path: '/trainer/quizzes' },
     { label: 'Video Lectures',  icon: Video,           path: '/trainer/videos' },
   ];
 

@@ -1,0 +1,65 @@
+:root {
+  /* Typography */
+  --font-sans: var(--arcade-font);
+  --font-mono: var(--arcade-mono);
+
+  /* Core Canvas & Surfaces (Cool Sky-Tinted Neutrals) */
+  --bg-canvas: var(--arcade-canvas);
+  --surface-card: #ffffff;
+  --surface-subtle: #f5f9fe;
+  --surface-cell: #f0f6fc;
+  --surface-cell-hover: #e2effb;
+  --border-subtle: #d6e4f2;
+  --border-strong: #9cc2e6;
+
+  /* Ink & Contrast (Dark Blue) */
+  --ink-primary: #0f2952;
+  --ink-secondary: #1b3d73;
+  --ink-muted: #24467d;
+
+  /* Dynamic Brand Theme (3-Tone Sky / Cerulean / Cobalt Blue) */
+  --brand-light: #1cb5f0;
+  --brand-primary: #0b7ac2;
+  --brand-primary-hover: #085f99;
+  --brand-cobalt: #3b66b8;
+  --brand-soft: #e0f2fe;
+  --brand-ink: #075985;
+
+  /* Phase Accents */
+  --phase-memorize: var(--brand-primary);
+  --phase-memorize-soft: var(--brand-soft);
+
+  --phase-distract: #3b66b8;
+  --phase-distract-soft: #e6efff;
+  --phase-distract-ink: #1e3f8a;
+
+  --phase-recall: #3b66b8;
+  --phase-recall-soft: #e0ecff;
+  --phase-recall-ink: #1e3f8a;
+
+  /* Semantic Actions & Feedback */
+  --yes-bg: #0b876a;
+  --yes-hover: #086e56;
+  --no-bg: #d93848;
+  --no-hover: #b82534;
+
+  --hit-color: #0b876a;
+  --hit-soft: #d1fae5;
+  --miss-color: #d97706;
+  --miss-soft: #fef3c7;
+  --wrong-color: #d93848;
+  --wrong-soft: #ffe4e8;
+
+  /* Elevation & Radii */
+  --shadow-card: 0 20px 45px -15px rgba(11, 122, 194, 0.12), 0 4px 12px -2px rgba(26, 36, 51, 0.06);
+  --shadow-sm: 0 1px 3px rgba(26, 36, 51, 0.06);
+  --shadow-hover: 0 4px 14px rgba(11, 122, 194, 0.16);
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --radius-pill: 9999px;
+
+  /* Focus Ring */
+  --focus-ring: #085f99;
+}

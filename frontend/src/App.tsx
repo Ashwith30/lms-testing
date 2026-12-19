@@ -145,6 +145,7 @@ function App() {
                   <Route path="/trainer/tests/schedule/:scheduleId/edit" element={<ScheduleTest />} />
                   <Route path="/trainer/analytics" element={<TrainerAnalytics />} />
                   <Route path="/trainer/materials" element={<TrainerMaterials />} />
+                  <Route path="/trainer/quizzes" element={<LiveQuizzes />} />
                   <Route path="/trainer/videos" element={<VideoLibrary />} />
                   <Route path="/trainer/students" element={<TrainerStudents />} />
                   <Route path="/trainer/results" element={<TrainerResults />} />

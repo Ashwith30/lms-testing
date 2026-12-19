@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Motion Challenge</title>
+<meta name="description" content="Slide the blocks and roll the red ball home in as few moves as possible. Practise or play a six-minute test.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0976bb">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23244fe8'/%3E%3Ccircle cx='16' cy='16' r='9' fill='%23e5322d'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../../shared/foundation.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-view="ready">
+
+<header class="top">
+  <div class="motion-brand">
+    <h1>Motion Challenge</h1>
+  </div>
+  <div class="modes" role="group" aria-label="Mode">
+    <button type="button" id="mode-practice" aria-pressed="true">Practice</button>
+    <button type="button" id="mode-test" aria-pressed="false">Setup</button>
+  </div>
+  <button type="button" class="link" id="help-open">How to play</button>
+  <button type="button" class="game-fullscreen-exit" id="exit-fullscreen" aria-label="Exit full screen" title="Exit full screen"><span aria-hidden="true">Exit full screen</span></button>
+</header>
+
+<main>
+  <div class="timer-bar-wrap only-play" id="timer-bar-wrap">
+    <svg class="timer-bar-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="13" r="8"></circle>
+      <path d="M12 9v4l2.5 1.5"></path>
+      <path d="M9 2h6"></path>
+    </svg>
+    <div
+      class="timer-track"
+      id="timer-track"
+      role="progressbar"
+      aria-label="Time remaining"
+      aria-valuemin="0"
+      aria-valuemax="100"
+      aria-valuenow="100"
+    >
+      <div class="timer-fill" id="timer-fill" style="width: 100%"></div>
+    </div>
+  </div>
+
+  <div class="board-wrap only-play">
+    <div class="board" id="board" role="group" aria-label="Puzzle board"></div>
+  </div>
+
+  <section class="info" aria-label="Puzzle">
+    <div class="tiers only-practice" id="tiers" role="group" aria-label="Difficulty">
+      <button type="button" data-tier="easy">Easy</button>
+      <button type="button" data-tier="medium">Medium</button>
+      <button type="button" data-tier="hard">Hard</button>
+      <button type="button" data-tier="expert">Expert</button>
+    </div>
+
+    <p class="clock only-test"><span id="clock">6:00</span> <span class="clock-note" id="test-count"></span></p>
+    <p class="only-test arcade-level-status" id="test-level"></p>
+
+    <dl class="score only-play">
+      <div><dt>Moves</dt><dd id="moves">0</dd></div>
+      <div><dt>Target</dt><dd id="target">0</dd></div>
+      <div class="only-test"><dt>Points</dt><dd id="points">0</dd></div>
+    </dl>
+    <p class="worth only-test" id="worth"></p>
+  </section>
+
+  <section class="controls" aria-label="Controls">
+    <div class="only-play">
+      <p class="message" id="message" role="status"></p>
+
+      <div class="buttons" id="playing">
+        <button type="button" id="undo">Undo</button>
+        <button type="button" id="restart">Restart</button>
+        <button type="button" id="hint" class="only-practice">Hint</button>
+        <button type="button" id="solution" class="only-practice">Show solution</button>
+      </div>
+
+      <div class="buttons" id="solved" hidden>
+        <button type="button" id="next" class="primary wide">Next puzzle</button>
+        <button type="button" id="again" class="wide">Try again</button>
+        <button type="button" id="prove" class="wide" hidden></button>
+      </div>
+
+      <p class="foot only-practice" id="progress"></p>
+      <button type="button" class="link only-test" id="test-end">End test now</button>
+    </div>
+
+    <section class="only-ready arcade-start motion-start" aria-labelledby="motion-start-title">
+      <div class="arcade-start-copy">
+        <h2 class="arcade-start-title" id="motion-start-title">Motion Challenge</h2>
+        <div class="arcade-how">
+          <h3>How to play</h3>
+          <ul>
+            <li>Slide the surrounding blocks to clear a path and guide the red ball into the hole in as few moves as possible.</li>
+            <li>Click and drag pieces directly to move them.</li>
+            <li>Begin with <strong>Practice</strong> to familiarize yourself with the controls before starting the assessment.</li>
+            <li>Your <strong>final score</strong> and performance summary will be declared at the end of the session.</li>
+          </ul>
+        </div>
+        <div class="arcade-session-actions">
+          <button type="button" class="arcade-practice" id="practice-start">Practice</button>
+          <button type="button" class="arcade-challenge" id="test-start">Start challenge</button>
+        </div>
+      </div>
+      <div class="arcade-illustration" aria-hidden="true">
+        <img src="../../shared/art/motion.svg" alt="" width="515" height="334" fetchpriority="high">
+      </div>
+    </section>
+
+    <div class="only-over arcade-results-card">
+      <div class="arcade-results-brand">
+        <span class="arcade-results-brand-logo" aria-hidden="true"></span>
+        <span class="arcade-results-brand-name">Phonetic</span>
+      </div>
+      <span class="arcade-results-pill" id="result-pill">6-Minute Challenge Complete</span>
+      <h2 class="arcade-results-title" id="result-title">Assessment Summary</h2>
+      <p class="arcade-results-sub" id="result-note"></p>
+      <div class="arcade-results-stats" id="result-stats">
+        <div class="arcade-stat-tile">
+          <div class="arcade-stat-val" id="stat-val-1">0</div>
+          <div class="arcade-stat-lbl" id="stat-lbl-1">Total Questions Answered</div>
+        </div>
+        <div class="arcade-stat-tile">
+          <div class="arcade-stat-val" id="stat-val-2">0</div>
+          <div class="arcade-stat-lbl" id="stat-lbl-2">Correct</div>
+        </div>
+        <div class="arcade-stat-tile">
+          <div class="arcade-stat-val" id="stat-val-3">0</div>
+          <div class="arcade-stat-lbl" id="stat-lbl-3">Incorrect</div>
+        </div>
+        <div class="arcade-stat-tile">
+          <div class="arcade-stat-val" id="stat-val-4">0m 00s</div>
+          <div class="arcade-stat-lbl" id="stat-lbl-4">Time Taken</div>
+        </div>
+        <div class="arcade-stat-tile">
+          <div class="arcade-stat-val" id="stat-val-5">0%</div>
+          <div class="arcade-stat-lbl" id="stat-lbl-5">Accuracy</div>
+        </div>
+      </div>
+      <div class="result-scroll" id="result-scroll" tabindex="0" role="region" aria-label="Your puzzles">
+        <table id="result-table">
+          <thead><tr><th scope="col">Puzzle</th><th scope="col">Moves</th><th scope="col">Target</th><th scope="col">Time</th><th scope="col">Points</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <button type="button" class="arcade-results-cta" id="test-again">Play Again</button>
+    </div>
+  </section>
+</main>
+
+<dialog id="help" aria-labelledby="help-title">
+  <h2 id="help-title">How to play</h2>
+  <p>Get the red ball into the hole. Drag blocks out of its way, then drag the ball there.</p>
+  <ul class="legend">
+    <li><span class="sample"><span class="piece block h" style="--w:2;--h:1"><i></i></span></span> Yellow blocks move up, down, left and right through empty squares.</li>
+    <li><span class="sample"><span class="piece block v" style="--w:1;--h:2"><i></i></span></span> Blue blocks also move up, down, left and right through empty squares.</li>
+    <li><span class="sample"><span class="piece wall" style="--w:1;--h:1"><b></b><b></b><b></b><b></b></span></span> Screwed-down tiles never move.</li>
+    <li><span class="sample"><span class="piece ball" style="--w:1;--h:1"><i></i></span></span> The ball rolls any way through empty squares, round corners too.</li>
+  </ul>
+  <p>Picking up a piece and putting it down somewhere else is one move, however far it goes. The target is the fewest moves the puzzle can be solved in.</p>
+  <p class="keys">On a keyboard, press Tab to choose a piece and use the arrow keys to move it.</p>
+  <p>In the challenge, easy puzzles score 10 points, medium 20, hard 30, and expert 40. A fast solve can earn up to double.</p>
+  <form method="dialog"><button class="primary big">Got it</button></form>
+</dialog>
+
+<noscript><p class="noscript">This game needs JavaScript. Turn it on and reload the page.</p></noscript>
+
+<script src="levels.js"></script>
+<script src="engine.js"></script>
+<script type="module" src="game.js"></script>
+</body>
+</html>

@@ -81,7 +81,7 @@ export const AdminLogin = () => {
           <img
             src={phoneticLogoFull}
             alt="Phonetic"
-            className="w-[420px] max-w-[92%] xl:w-[460px] object-contain drop-shadow-sm"
+            className="w-[340px] max-w-[90%] max-h-[360px] xl:max-h-[400px] object-contain drop-shadow-sm"
           />
           <div className="mt-8 flex items-center gap-3 text-[13px] font-bold tracking-[0.22em] text-[#12396d] uppercase">
             <span>Learn</span>

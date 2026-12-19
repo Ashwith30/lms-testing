@@ -5,13 +5,26 @@
 @theme {
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 
-  /* Warm, intentional palette — not default Tailwind */
+  /* Warm, intentional palette — Phonetic logo cerulean blue (#0874b8 / #20a8e0) */
   --color-canvas: #f7f8fa;
   --color-panel: #ffffff;
-  --color-brand: #2563eb;
-  --color-brand-hover: #1d4ed8;
-  --color-brand-light: #eff4ff;
-  --color-brand-muted: #8ba4d9;
+  --color-brand: #0874b8;
+  --color-brand-hover: #065d94;
+  --color-brand-light: #f0f8fd;
+  --color-brand-muted: #7ec9ed;
+
+  /* Remap Tailwind blue scale to Phonetic logo blue */
+  --color-blue-50: #f0f8fd;
+  --color-blue-100: #ddf0fa;
+  --color-blue-200: #bae0f5;
+  --color-blue-300: #7ec9ed;
+  --color-blue-400: #20a8e0;
+  --color-blue-500: #118fd1;
+  --color-blue-600: #0874b8;
+  --color-blue-700: #065d94;
+  --color-blue-800: #084d7a;
+  --color-blue-900: #0c4166;
+  --color-blue-950: #082942;
   --color-ink: #1a1d23;
   --color-ink-secondary: #5a6170;
   --color-ink-tertiary: #9099a8;

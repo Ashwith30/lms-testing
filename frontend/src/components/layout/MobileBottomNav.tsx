@@ -59,6 +59,7 @@ const getNavItems = (role: Role): { primary: NavItem[]; overflow: NavItem[] } =>
           { label: 'Results', icon: BarChart, path: '/trainer/results' },
         ],
         overflow: [
+          { label: 'Quizzes', icon: Puzzle, path: '/trainer/quizzes' },
           { label: 'Video Lectures', icon: Video, path: '/trainer/videos' },
           { label: 'Schedule', icon: Calendar, path: '/trainer/tests/schedule' },
           { label: 'Question Banks', icon: Database, path: '/trainer/question-bank' },

@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#f7f9ff" />
+  <meta name="description" content="Play six puzzle games for memory, logic, spatial reasoning and mental maths." />
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  <link rel="alternate icon" href="./favicon.png" type="image/png" sizes="128x128" />
+  <link rel="stylesheet" href="./shared/foundation.css" />
+  <link rel="stylesheet" href="./styles.css" />
+  <title>Phonetic</title>
+</head>
+<body>
+  <a id="skip-link" href="#main-content" class="skip-link visually-hidden">Skip to main content</a>
+  <div id="announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+  <div id="login-view" class="login-shell">
+    <div class="login-bg" aria-hidden="true">
+      <img class="login-bg-mark" src="./phonetic-login-art.png" alt="" decoding="async" />
+    </div>
+    <header class="masthead">
+      <div class="masthead-inner">
+        <a class="brand login-brand" href="./">
+          <img class="brand-logo login-brand-logo" width="39" height="54" src="./phonetic-login-art.png" alt="" aria-hidden="true" />
+          <span class="login-brand-name">Phonetic</span>
+        </a>
+      </div>
+    </header>
+    <main id="login-main" class="login-main page-width" tabindex="-1">
+      <section class="login-card" aria-labelledby="login-title">
+        <h1 id="login-title">Sign in<span>.</span></h1>
+        <p class="login-subtitle">Enter your username and password to open the arcade collection.</p>
+        <form id="login-form" class="login-form" method="post" action="./" aria-labelledby="login-title">
+          <div class="form-field">
+            <label for="login-username">Username <span class="required-mark" aria-hidden="true">*</span></label>
+            <input
+              type="text"
+              id="login-username"
+              name="username"
+              autocomplete="username"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              enterkeyhint="next"
+              required
+              aria-invalid="false"
+              data-error="login-username-error"
+            />
+            <div id="login-username-error" class="field-error">
+              <span class="field-error-icon" role="img" aria-label="Error">!</span>
+              <span>Please enter your username.</span>
+            </div>
+          </div>
+          <div class="form-field">
+            <label for="login-password">Password <span class="required-mark" aria-hidden="true">*</span></label>
+            <div class="password-field">
+              <input
+                type="password"
+                id="login-password"
+                name="password"
+                autocomplete="current-password"
+                enterkeyhint="done"
+                required
+                aria-invalid="false"
+                data-error="login-password-error"
+              />
+              <button
+                type="button"
+                id="toggle-password"
+                class="password-toggle"
+                aria-pressed="false"
+                aria-label="Show password"
+                aria-controls="login-password"
+                aria-describedby="toggle-password-warning"
+              >Show</button>
+            </div>
+            <span id="toggle-password-warning" class="visually-hidden">Warning: this will display your password on the screen.</span>
+            <div id="login-password-error" class="field-error">
+              <span class="field-error-icon" role="img" aria-label="Error">!</span>
+              <span>Please enter your password.</span>
+            </div>
+          </div>
+          <button type="submit" id="login-submit" class="btn btn-primary login-submit">Sign in</button>
+        </form>
+      </section>
+    </main>
+  </div>
+  <div id="home-view" class="hub-shell" hidden>
+    <header class="masthead">
+      <div class="masthead-inner">
+        <a class="brand login-brand" href="./">
+          <img class="brand-logo login-brand-logo" width="39" height="54" src="./phonetic-login-art.png" alt="" aria-hidden="true" />
+          <span class="login-brand-name">Phonetic</span>
+        </a>
+        <div class="masthead-actions">
+          <button type="button" id="logout-btn" class="btn btn-secondary logout-btn">Sign out</button>
+        </div>
+      </div>
+    </header>
+    <main id="main-content" class="page-width" tabindex="-1">
+      <section class="intro" aria-labelledby="arcade-title">
+        <h1 id="arcade-title">Choose a game<span>.</span></h1>
+      </section>
+      <section id="collection" aria-label="Games" class="collection">
+        <div id="game-grid" class="game-grid"></div>
+      </section>
+    </main>
+  </div>
+  <div id="player-view" class="player-shell" hidden>
+    <header class="player-bar">
+      <div class="player-bar-start">
+        <a class="brand login-brand" href="./">
+          <img class="brand-logo login-brand-logo" width="39" height="54" src="./phonetic-login-art.png" alt="" aria-hidden="true" />
+          <span class="login-brand-name">Phonetic</span>
+        </a>
+        <h1 id="player-title" class="visually-hidden">Game</h1>
+      </div>
+    </header>
+    <main id="player-main" class="player-main" tabindex="-1">
+      <button type="button" id="back-btn" class="btn btn-secondary player-back-btn"><span aria-hidden="true">←</span> Back</button>
+      <iframe id="game-frame" class="game-frame" title="Active game" allow="fullscreen" allowfullscreen></iframe>
+    </main>
+  </div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

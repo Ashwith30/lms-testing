@@ -1,0 +1,116 @@
+.hub-main {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 24px;
+}
+
+.hub-grid {
+  width: 100%;
+  max-width: 880px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+
+.hub-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 32px 28px;
+  box-shadow: var(--shadow-card);
+  transition: transform 160ms ease-out, box-shadow 160ms ease-out;
+}
+
+.hub-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 24px 50px -15px rgba(11, 122, 194, 0.16), 0 6px 14px -2px rgba(26, 36, 51, 0.08);
+}
+
+.hub-preview {
+  display: block;
+  width: 100%;
+  height: 145px;
+  margin-bottom: 16px;
+  object-fit: contain;
+  border-radius: 13px;
+}
+.hub-preview--grid { background: #dde7ff; }
+.hub-preview--digit { background: #fff1ce; }
+
+.hub-title {
+  margin: 0 0 10px;
+  font-size: 1.65rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--ink-primary);
+}
+
+.hub-desc {
+  margin: 0 0 18px;
+  font-size: 0.94rem;
+  line-height: 1.55;
+  color: var(--ink-muted);
+  flex: 1;
+}
+
+.hub-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  letter-spacing: 0.04em;
+  margin-bottom: 18px;
+}
+
+.hub-start-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 13px 24px;
+  border-radius: var(--radius-md);
+  background: var(--arcade-cobalt);
+  color: #ffffff;
+  font-size: 0.96rem;
+  font-weight: 700;
+  box-shadow: 0 8px 20px -6px color-mix(in srgb, var(--brand-primary) 55%, transparent);
+}
+
+.hub-start-btn:hover {
+  background: var(--arcade-cobalt);
+  box-shadow: 0 10px 24px -6px color-mix(in srgb, var(--brand-primary) 65%, transparent);
+}
+
+.iframe-container {
+  width: 100%;
+  height: 100vh;
+  display: flex;
+}
+
+.game-iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+
+@media (max-width: 768px) {
+  .hub-grid {
+    grid-template-columns: 1fr;
+    max-width: 440px;
+  }
+}

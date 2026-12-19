@@ -1,0 +1,13 @@
+{
+  "name": "cognitive-games-hub",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build-all.mjs",
+    "start": "node scripts/serve.mjs",
+    "dev": "node scripts/serve.mjs",
+    "preview": "node scripts/serve.mjs",
+    "install-all": "node scripts/install-all.mjs"
+  }
+}

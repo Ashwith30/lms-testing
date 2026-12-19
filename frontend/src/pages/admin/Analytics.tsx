@@ -63,9 +63,24 @@ export const AdminAnalytics = () => {
     const fetchAnalytics = async () => {
       try {
         const res = await api.get('/analytics/admin');
-        setData(res.data);
+        setData(
+          res.data || {
+            kpis: {},
+            departmentCounts: {},
+            scoreBrackets: {},
+            questionDifficulty: {},
+            autoSubmitRate: {},
+          }
+        );
       } catch (e) {
         console.error('Failed to load admin analytics', e);
+        setData({
+          kpis: {},
+          departmentCounts: {},
+          scoreBrackets: {},
+          questionDifficulty: {},
+          autoSubmitRate: {},
+        });
       } finally {
         setIsLoading(false);
       }

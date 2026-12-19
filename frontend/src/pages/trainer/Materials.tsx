@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookMarked, Plus, Lock, Unlock, Trash2, FileText,
-  Video, Link2, StickyNote, ExternalLink, X, Upload
+  Video, Link2, StickyNote, ExternalLink, X, Upload,
+  Building2, Clock, Layers
 } from 'lucide-react';
 import { Card, CardContent } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
@@ -9,6 +10,16 @@ import { materialService } from '../../services/materialService';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { Material } from '../../types';
+import {
+  COLLEGES,
+  EMPTY_COLLEGE_SCOPE,
+  formatScopeLabel,
+  getCollegeById,
+  isScopeComplete,
+  normalizeBranches,
+  normalizeSections,
+  type CollegeScope,
+} from '../../data/collegeHierarchy';
 
 const isSafeExternalUrl = (url?: string): boolean => {
   if (!url) return false;
@@ -43,8 +54,87 @@ export const TrainerMaterials = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [scope, setScope] = useState<CollegeScope>({ ...EMPTY_COLLEGE_SCOPE });
+  const selectAllBranchesRef = useRef<HTMLInputElement>(null);
+  const selectAllSectionsRef = useRef<HTMLInputElement>(null);
   const [saving, setSaving] = useState(false);
   const [toggling, setToggling] = useState<string | null>(null);
+
+  const selectedCollege = getCollegeById(scope.collegeId);
+  const availableBranches = selectedCollege?.branches ?? [];
+  const allBranchesSelected =
+    availableBranches.length > 0 && scope.branches.length === availableBranches.length;
+  const someBranchesSelected =
+    scope.branches.length > 0 && scope.branches.length < availableBranches.length;
+
+  const availableSections = selectedCollege?.sections ?? [];
+  const allSectionsSelected =
+    availableSections.length > 0 && scope.sections.length === availableSections.length;
+  const someSectionsSelected =
+    scope.sections.length > 0 && scope.sections.length < availableSections.length;
+  const scopeLabel = useMemo(() => formatScopeLabel(scope), [scope]);
+
+  useEffect(() => {
+    if (selectAllBranchesRef.current) {
+      selectAllBranchesRef.current.indeterminate = someBranchesSelected;
+    }
+  }, [someBranchesSelected]);
+
+  useEffect(() => {
+    if (selectAllSectionsRef.current) {
+      selectAllSectionsRef.current.indeterminate = someSectionsSelected;
+    }
+  }, [someSectionsSelected]);
+
+  const closeForm = () => {
+    setShowForm(false);
+    setForm(EMPTY_FORM);
+    setScope({ ...EMPTY_COLLEGE_SCOPE });
+  };
+
+  const toggleBranch = (branch: string) => {
+    setScope((prev) => {
+      const nextBranches = prev.branches.includes(branch)
+        ? prev.branches.filter((b) => b !== branch)
+        : [...prev.branches, branch];
+      const normalized = normalizeBranches(prev.collegeId, nextBranches);
+      return {
+        ...prev,
+        branches: normalized,
+        sections: normalized.length === 0 ? [] : prev.sections,
+      };
+    });
+  };
+
+  const toggleAllBranches = () => {
+    setScope((prev) => {
+      const nextBranches = allBranchesSelected ? [] : [...availableBranches];
+      return {
+        ...prev,
+        branches: nextBranches,
+        sections: nextBranches.length === 0 ? [] : prev.sections,
+      };
+    });
+  };
+
+  const toggleSection = (section: string) => {
+    setScope((prev) => {
+      const next = prev.sections.includes(section)
+        ? prev.sections.filter((s) => s !== section)
+        : [...prev.sections, section];
+      return {
+        ...prev,
+        sections: normalizeSections(prev.collegeId, next),
+      };
+    });
+  };
+
+  const toggleAllSections = () => {
+    setScope((prev) => ({
+      ...prev,
+      sections: allSectionsSelected ? [] : [...availableSections],
+    }));
+  };
 
   const fetchMaterials = async () => {
     if (!user?.id) return;
@@ -64,6 +154,10 @@ export const TrainerMaterials = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user?.id) return;
+    if (!isScopeComplete(scope)) {
+      toast('Please select a college, year, branch, and at least one section', 'error');
+      return;
+    }
     if (form.type !== 'note') {
       if (!form.url.trim() || !isSafeExternalUrl(form.url)) {
         toast('Please provide a valid http:// or https:// URL', 'error');
@@ -79,9 +173,10 @@ export const TrainerMaterials = () => {
         url: form.type !== 'note' ? form.url.trim() : undefined,
         content: form.type === 'note' ? form.content || undefined : undefined,
         uploadedBy: user.id,
-        assignedBatch: form.assignedBatch || undefined,
+        assignedBatch: scopeLabel || form.assignedBatch || undefined,
       });
       setForm(EMPTY_FORM);
+      setScope({ ...EMPTY_COLLEGE_SCOPE });
       setShowForm(false);
       toast('Material created successfully', 'success');
       fetchMaterials();
@@ -158,15 +253,15 @@ export const TrainerMaterials = () => {
 
       {/* Upload Form Modal */}
       {showForm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg mx-4 overflow-hidden">
-            <div className="flex items-center justify-between px-6 py-4 border-b">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b shrink-0">
               <h2 className="text-lg font-semibold text-slate-900">Add New Material</h2>
-              <button onClick={() => setShowForm(false)} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400">
+              <button type="button" onClick={closeForm} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 cursor-pointer">
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <form onSubmit={handleSubmit} className="p-6 space-y-4">
+            <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto">
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Title *</label>
                 <input
@@ -240,21 +335,203 @@ export const TrainerMaterials = () => {
                 />
               </div>
 
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Assign to Batch (optional)</label>
-                <input
-                  value={form.assignedBatch}
-                  onChange={e => setForm(f => ({ ...f, assignedBatch: e.target.value }))}
-                  className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-                  placeholder="e.g. 2026  (leave blank for all batches)"
-                />
+              {/* College -> Year -> Branch -> Section(s) Hierarchy */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-sm font-semibold text-slate-800">
+                    Target Cohort *
+                  </label>
+                  {isScopeComplete(scope) && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-semibold">
+                      {(scope.branches.length > 1 || scope.sections.length > 1) && (
+                        <Layers className="w-3 h-3" />
+                      )}
+                      {scopeLabel}
+                    </span>
+                  )}
+                </div>
+
+                {/* Step 1: College */}
+                <div className="space-y-1.5">
+                  <span className="block text-xs font-medium text-slate-600">1. College</span>
+                  <div className="grid grid-cols-2 gap-2">
+                    {COLLEGES.map((college) => {
+                      const active = scope.collegeId === college.id;
+                      return (
+                        <button
+                          key={college.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() =>
+                            setScope((prev) =>
+                              prev.collegeId === college.id
+                                ? { ...EMPTY_COLLEGE_SCOPE }
+                                : {
+                                    collegeId: college.id,
+                                    year: null,
+                                    branches: [],
+                                    sections: [],
+                                  }
+                            )
+                          }
+                          className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-left text-xs font-semibold transition-all cursor-pointer ${
+                            active
+                              ? 'border-blue-500 bg-blue-50 text-blue-700 ring-1 ring-blue-500/20'
+                              : 'border-slate-200 bg-white text-slate-700 hover:border-blue-300'
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <Building2 className="w-3.5 h-3.5 shrink-0" />
+                            {college.code}
+                          </span>
+                          {!college.configured && (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                              <Clock className="w-2.5 h-2.5" />
+                              Soon
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Unconfigured college notice */}
+                {selectedCollege && !selectedCollege.configured && (
+                  <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                    Year, branch, and section setup for {selectedCollege.code} is pending. Select HITAM to assign this material.
+                  </p>
+                )}
+
+                {/* Step 2: Year */}
+                {selectedCollege?.configured && (
+                  <div className="space-y-1.5">
+                    <span className="block text-xs font-medium text-slate-600">2. Academic Year</span>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {selectedCollege.years.map((year) => {
+                        const active = scope.year === year;
+                        return (
+                          <button
+                            key={year}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() =>
+                              setScope((prev) => ({
+                                ...prev,
+                                year: prev.year === year ? null : year,
+                                branches: [],
+                                sections: [],
+                              }))
+                            }
+                            className={`px-2.5 py-2 rounded-lg border text-xs font-semibold transition-all cursor-pointer ${
+                              active
+                                ? 'border-blue-500 bg-blue-50 text-blue-700 ring-1 ring-blue-500/20'
+                                : 'border-slate-200 bg-white text-slate-700 hover:border-blue-300'
+                            }`}
+                          >
+                            {year}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Step 3: Branch(es) (Multi-select) */}
+                {selectedCollege?.configured && scope.year && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-slate-600">
+                        3. Branch(es) <span className="text-slate-400">(select one or more)</span>
+                      </span>
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-blue-700 cursor-pointer select-none">
+                        <input
+                          ref={selectAllBranchesRef}
+                          type="checkbox"
+                          checked={allBranchesSelected}
+                          onChange={toggleAllBranches}
+                          className="w-3.5 h-3.5 rounded accent-blue-600 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 focus-visible:outline-offset-2"
+                        />
+                        <span>Select all</span>
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {availableBranches.map((branch) => {
+                        const checked = scope.branches.includes(branch);
+                        return (
+                          <label
+                            key={branch}
+                            className={`flex items-center gap-2 min-h-[44px] px-2.5 py-2 rounded-lg border text-xs font-semibold transition-all cursor-pointer select-none ${
+                              checked
+                                ? 'border-blue-500 bg-blue-50 text-blue-700 ring-1 ring-blue-500/20'
+                                : 'border-slate-200 bg-white text-slate-700 hover:border-blue-300'
+                            }`}
+                            title={branch}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleBranch(branch)}
+                              className="w-4 h-4 rounded accent-blue-600 cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-blue-600 focus-visible:outline-offset-2"
+                            />
+                            <span className="truncate">{branch}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Step 4: Section(s) (Multi-select for merged sections) */}
+                {selectedCollege?.configured && scope.year && scope.branches.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-slate-600">
+                        4. Section(s) <span className="text-slate-400">(select multiple to merge)</span>
+                      </span>
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-blue-700 cursor-pointer select-none">
+                        <input
+                          ref={selectAllSectionsRef}
+                          type="checkbox"
+                          checked={allSectionsSelected}
+                          onChange={toggleAllSections}
+                          className="w-3.5 h-3.5 rounded accent-blue-600 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 focus-visible:outline-offset-2"
+                        />
+                        <span>Select all</span>
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {availableSections.map((section) => {
+                        const checked = scope.sections.includes(section);
+                        return (
+                          <label
+                            key={section}
+                            className={`flex items-center gap-2 min-h-[44px] px-3 py-2 rounded-lg border text-xs font-semibold transition-all cursor-pointer select-none ${
+                              checked
+                                ? 'border-blue-500 bg-blue-50 text-blue-700 ring-1 ring-blue-500/20'
+                                : 'border-slate-200 bg-white text-slate-700 hover:border-blue-300'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleSection(section)}
+                              className="w-4 h-4 rounded accent-blue-600 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 focus-visible:outline-offset-2"
+                            />
+                            <span>{section}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="flex gap-3 pt-2">
-                <Button type="button" variant="outline" className="flex-1" onClick={() => setShowForm(false)}>
+                <Button type="button" variant="outline" className="flex-1" onClick={closeForm}>
                   Cancel
                 </Button>
-                <Button type="submit" className="flex-1" disabled={saving}>
+                <Button type="submit" className="flex-1" disabled={saving || !isScopeComplete(scope)}>
                   <Upload className="mr-2 h-4 w-4" />
                   {saving ? 'Saving...' : 'Save Material'}
                 </Button>
@@ -306,7 +583,7 @@ export const TrainerMaterials = () => {
                       </span>
                       {mat.assignedBatch && (
                         <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-600">
-                          Batch {mat.assignedBatch}
+                          {mat.assignedBatch.includes('•') ? mat.assignedBatch : `Batch ${mat.assignedBatch}`}
                         </span>
                       )}
                     </div>
