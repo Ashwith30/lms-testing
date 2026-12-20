@@ -33,9 +33,9 @@ export const FullscreenWarningModal: React.FC<FullscreenWarningModalProps> = ({
 
         <p className="text-slate-300 text-sm mb-6 leading-relaxed">
           {isExceeded ? (
-            'You have exceeded the maximum allowed proctoring violations. Your test is being automatically locked and submitted.'
+            'You have reached the strike limit. Your test is being submitted automatically.'
           ) : (
-            'Exiting fullscreen mode or switching focus during an active test is a strict integrity violation. This incident has been recorded with a camera snapshot.'
+            'Leaving fullscreen or switching away during the test counts as a strike and is recorded for your trainer. Go back to fullscreen to continue.'
           )}
         </p>
 
@@ -44,9 +44,9 @@ export const FullscreenWarningModal: React.FC<FullscreenWarningModalProps> = ({
           <div className="flex items-center gap-2 text-left">
             <AlertTriangle className={`h-5 w-5 ${isLastWarning ? 'text-rose-400 animate-pulse' : 'text-amber-400'}`} />
             <div>
-              <p className="text-xs text-slate-400 font-medium uppercase tracking-wider">Violations Recorded</p>
+              <p className="text-xs text-slate-400 font-medium uppercase tracking-wider">Strikes</p>
               <p className="text-sm font-semibold text-white">
-                {violations} of {maxViolations} Allowed
+                {violations} of {maxViolations} (test is submitted at {maxViolations})
               </p>
             </div>
           </div>

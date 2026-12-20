@@ -1,21 +1,19 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
-import { Clock, ChevronLeft, ChevronRight, Bookmark, Maximize, Minimize, PanelRightOpen, PanelRightClose, X } from 'lucide-react';
+import { Clock, ChevronLeft, ChevronRight, Bookmark, Maximize, Minimize, PanelRightOpen, PanelRightClose, X, PauseCircle, MonitorX, Layers } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
 import { testService } from '../../services/testService';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { Test, Question, Attempt, ViolationLog, ViolationType } from '../../types';
+import { Test, Question, Attempt, ViolationLog, ViolationType, AttemptPaperState, ViolationResult } from '../../types';
 import { Logo } from '../../components/ui/Logo';
 import { useMalpracticeLockdown } from '../../hooks/useMalpracticeLockdown';
 import { useDeviceDetection } from '../../hooks/useDeviceDetection';
 import { 
   loadCocoModel, 
   detectObjectsInFrame, 
-  captureVideoSnapshot, 
   captureVideoSnapshotBlob,
-  uploadSnapshotFile,
-  calculateProctoringSummary 
+  uploadSnapshotFile
 } from '../../services/proctoringService';
 import { syncService, SyncStatus } from '../../services/syncService';
 import { ProctoringOverlay } from '../../components/student/ProctoringOverlay';
@@ -44,9 +42,18 @@ export const TestAttempt = () => {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showFullscreenModal, setShowFullscreenModal] = useState(false);
   const [showSubmitModal, setShowSubmitModal] = useState(false);
+  // Strikes are counted by the server; these mirror its answers
   const [violations, setViolations] = useState(0);
   const [violationLogs, setViolationLogs] = useState<ViolationLog[]>([]);
-  const maxViolations = isTouchDevice ? 5 : 3; // Relaxed threshold for mobile
+  const [maxViolations, setMaxViolations] = useState(5);
+  const [pauseAt, setPauseAt] = useState(3);
+  const [isPaused, setIsPaused] = useState(false);
+  const [paperState, setPaperState] = useState<AttemptPaperState | null>(null);
+  const [sectionTimeLeft, setSectionTimeLeft] = useState<number | null>(null);
+  const [showNextSectionConfirm, setShowNextSectionConfirm] = useState(false);
+  const [multipleScreens, setMultipleScreens] = useState(false);
+  const serverOffsetMsRef = useRef(0);
+  const textSaveTimersRef = useRef<Record<string, number>>({});
   
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('synced');
@@ -87,9 +94,12 @@ export const TestAttempt = () => {
   attemptRef.current = attempt;
   const testRef = useRef(test);
   testRef.current = test;
-  const maxViolationsRef = useRef(maxViolations);
-  maxViolationsRef.current = maxViolations;
-  const handleAutoSubmitRef = useRef<(customLogs?: ViolationLog[], customViolations?: number) => Promise<void>>(async () => {});
+  const questionsRef = useRef(questions);
+  questionsRef.current = questions;
+  const isPausedRef = useRef(isPaused);
+  isPausedRef.current = isPaused;
+  const handleAutoSubmitRef = useRef<() => Promise<void>>(async () => {});
+  const finishAfterServerSubmitRef = useRef<(attemptId: string) => Promise<void>>(async () => {});
 
   // Dedicated media stream track cleanup helper
   const stopAllMediaTracks = useCallback(() => {
@@ -170,9 +180,26 @@ export const TestAttempt = () => {
     return unsubscribe;
   }, []);
 
-  // 1. Log violation & capture snapshot
+  const pendingViolationsRef = useRef<{ type: ViolationType; reason: string; severity: string; snapshotUrl?: string }[]>([]);
+
+  // Apply the server's decision about a strike (warn, pause, auto-submit)
+  const applyViolationResult = useCallback((result: ViolationResult, reason: string) => {
+    setViolations(result.strikes);
+    if (result.submitAt) setMaxViolations(result.submitAt);
+    if (result.pauseAt) setPauseAt(result.pauseAt);
+    if (result.action === 'warn') {
+      toast(`Warning: ${reason} (strike ${result.strikes} of ${result.submitAt ?? maxViolations})`, 'error');
+    } else if (result.action === 'paused') {
+      setIsPaused(true);
+    } else if (result.action === 'auto_submitted' && attemptRef.current) {
+      toast('Strike limit reached. Your test has been submitted.', 'error');
+      finishAfterServerSubmitRef.current(attemptRef.current.id);
+    }
+  }, [toast, maxViolations]);
+
+  // 1. Report a proctoring event; the server counts strikes and decides what happens
   const registerViolation = useCallback(async (type: ViolationType, reason: string, severity: 'low' | 'medium' | 'high' | 'critical' = 'high') => {
-    if (isSubmittingRef.current) return;
+    if (isSubmittingRef.current || !attemptRef.current || isPausedRef.current) return;
 
     // Prevent triple-strike cascades (e.g. Alt+Tab triggering FULLSCREEN_EXIT + WINDOW_BLUR + TAB_SWITCH simultaneously)
     const nowMs = Date.now();
@@ -183,20 +210,15 @@ export const TestAttempt = () => {
       return;
     }
     lastGlobalViolationTimeRef.current = nowMs;
+    const attemptId = attemptRef.current.id;
 
     let snapshotUrl: string | undefined;
-    if (videoRef.current) {
+    if (videoRef.current && navigator.onLine) {
       try {
         const blob = await captureVideoSnapshotBlob(videoRef.current);
-        if (blob && attemptRef.current?.id && navigator.onLine) {
-          snapshotUrl = await uploadSnapshotFile(attemptRef.current.id, blob);
-        } else {
-          // Fallback to local base64 data URL if offline or blob upload unavailable
-          snapshotUrl = captureVideoSnapshot(videoRef.current);
-        }
+        if (blob) snapshotUrl = await uploadSnapshotFile(attemptId, blob);
       } catch (err) {
-        console.warn('Snapshot upload failed, falling back to local base64:', err);
-        snapshotUrl = captureVideoSnapshot(videoRef.current);
+        console.warn('Snapshot upload failed:', err);
       }
     }
 
@@ -208,41 +230,45 @@ export const TestAttempt = () => {
       snapshotUrl,
       severity
     };
+    setViolationLogs((logs) => [...logs, newLog]);
 
-    const updatedLogs = [...violationLogsRef.current, newLog];
-    const newViolationsCount = violationsRef.current + 1;
-
-    setViolationLogs(updatedLogs);
-    setViolations(newViolationsCount);
-
-    const proctoringSummary = calculateProctoringSummary(updatedLogs);
-
-    if (attemptRef.current) {
-      syncService.syncViolationsDirect(
-        attemptRef.current.id,
-        newViolationsCount,
-        updatedLogs,
-        proctoringSummary
-      );
+    try {
+      const result = await testService.reportViolation(attemptId, { type, reason, severity, snapshotUrl });
+      applyViolationResult(result, reason);
+    } catch {
+      // Offline: keep it and send it when the connection is back
+      pendingViolationsRef.current.push({ type, reason, severity, snapshotUrl });
+      toast(`Warning: ${reason}`, 'error');
     }
+  }, [toast, applyViolationResult]);
 
-    const currentMaxViolations = maxViolationsRef.current;
+  // Retry violations that could not be sent while offline
+  useEffect(() => {
+    const timer = window.setInterval(async () => {
+      const attemptId = attemptRef.current?.id;
+      if (!attemptId || !navigator.onLine || pendingViolationsRef.current.length === 0) return;
+      const pending = [...pendingViolationsRef.current];
+      pendingViolationsRef.current = [];
+      for (const item of pending) {
+        try {
+          const result = await testService.reportViolation(attemptId, item);
+          applyViolationResult(result, item.reason);
+          if (result.action === 'auto_submitted') break;
+        } catch {
+          pendingViolationsRef.current.push(item);
+        }
+      }
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [applyViolationResult]);
 
-    // Violation feedback toast
-    toast(`Security Alert: ${reason} (${newViolationsCount}/${currentMaxViolations} warnings)`, 'error');
-
-    if (newViolationsCount >= currentMaxViolations) {
-      toast('Maximum security violations reached. Disqualifying & auto-submitting test.', 'error');
-      await handleAutoSubmitRef.current(updatedLogs, newViolationsCount);
-    }
-  }, [toast]);
-
+  const reloadReportedRef = useRef(false);
   const registerViolationRef = useRef(registerViolation);
   registerViolationRef.current = registerViolation;
 
   // 2. Malpractice Lockdown Hook
   useMalpracticeLockdown({
-    isActive: !isSubmitting && attempt !== null,
+    isActive: !isSubmitting && attempt !== null && !isPaused,
     liteMode: isTouchDevice,
     onViolation: (type, reason) => {
       registerViolation(type, reason, 'high');
@@ -280,7 +306,31 @@ export const TestAttempt = () => {
           return;
         }
 
-        const testQuestions = await testService.getExamQuestions(id, effectiveScheduleId);
+        // This student's own paper and timers, decided by the server
+        const paper = await testService.getAttemptPaper(attemptData.id);
+        const testQuestions = paper.questions;
+        if (paper.serverTime) {
+          serverOffsetMsRef.current = Date.parse(paper.serverTime) - Date.now();
+        }
+        const { questions: _ignored, ...state } = paper;
+        void _ignored;
+        setPaperState(state);
+        setViolations(paper.strikes ?? 0);
+        if (paper.submitAt) setMaxViolations(paper.submitAt);
+        if (paper.pauseAt) setPauseAt(paper.pauseAt);
+        setIsPaused(paper.status === 'paused');
+        const startIdx = testQuestions.findIndex((q) => (q.sectionIndex ?? 0) === (paper.currentSectionIndex ?? 0));
+        if (startIdx > 0) setCurrentIdx(startIdx);
+
+        // A page reload during the exam counts as a strike
+        const openKey = `lms_exam_open_${attemptData.id}`;
+        const navEntry = performance.getEntriesByType?.('navigation')?.[0] as PerformanceNavigationTiming | undefined;
+        if (sessionStorage.getItem(openKey) && navEntry?.type === 'reload' && !reloadReportedRef.current) {
+          reloadReportedRef.current = true;
+          attemptRef.current = attemptData;
+          setTimeout(() => registerViolationRef.current('PAGE_RELOAD', 'The test page was reloaded'), 1500);
+        }
+        sessionStorage.setItem(openKey, '1');
 
         // Restore & merge locally cached offline answers and flush any pending queue
         const cachedLocalAnswers = syncService.getLocalAnswers(attemptData.id);
@@ -288,8 +338,13 @@ export const TestAttempt = () => {
         if (cachedLocalAnswers) {
           for (const [qId, localAns] of Object.entries(cachedLocalAnswers)) {
             const serverAns = mergedAnswers[qId];
-            if (!serverAns || (!serverAns.selectedOption && localAns?.selectedOption) || localAns?.status === 'marked') {
+            const localTextIsNewer = !!localAns?.textAnswer && localAns.textAnswer !== serverAns?.textAnswer;
+            if (!serverAns || (!serverAns.selectedOption && localAns?.selectedOption) || localAns?.status === 'marked' || localTextIsNewer) {
               mergedAnswers[qId] = { ...serverAns, ...localAns };
+            }
+            if (localTextIsNewer) {
+              // Typed just before the reload and not saved yet
+              syncService.syncAnswerDirect(attemptData.id, qId, null, localAns.status, undefined, undefined, undefined, localAns.textAnswer);
             }
           }
         }
@@ -308,7 +363,6 @@ export const TestAttempt = () => {
         setTest(testData);
         setQuestions(testQuestions);
         setAttempt(hydratedAttempt);
-        setViolations(attemptData.violations || 0);
         setViolationLogs(attemptData.violationLogs || []);
 
       } catch (e: any) {
@@ -374,10 +428,10 @@ export const TestAttempt = () => {
             setPhoneDetected(res.phoneDetected);
 
             // Evaluation with confirmation streak + repeat cooldown (fires every 3/2 consecutive misses after reset):
-            // A. Missing Face: requires 4 consecutive cycles (~3.2s)
+            // A. Missing Face: requires 10 consecutive cycles (~8s) so looking down at rough work is not a strike
             if (res.personCount === 0) {
               missingFaceStreakRef.current += 1;
-              if (missingFaceStreakRef.current >= 4) {
+              if (missingFaceStreakRef.current >= 10) {
                 missingFaceStreakRef.current = 0;
                 registerViolationRef.current('FACE_MISSING', 'Face not detected in camera feed (candidate stepped away or looked away)');
               }
@@ -432,42 +486,128 @@ export const TestAttempt = () => {
     }
   }, [attempt, stream]);
 
-  // 5. Timer logic
-  useEffect(() => {
-    if (!attempt || attempt.status === 'submitted' || attempt.status === 'auto_submitted') return;
-    
-    const durationMinutes = test?.settings?.duration || 60;
-    const startedAtMs = attempt.startedAt ? new Date(attempt.startedAt).getTime() : Date.now();
-    const expiresAtMs = attempt.expiresAt 
-      ? new Date(attempt.expiresAt).getTime() 
-      : startedAtMs + durationMinutes * 60 * 1000;
-
-    // Immediately compute initial remaining seconds
-    const calcRemaining = () => Math.max(0, Math.floor((expiresAtMs - Date.now()) / 1000));
-    const initialRemaining = calcRemaining();
-    setTimeLeft(initialRemaining);
-
-    if (initialRemaining <= 0) {
-      // If time was genuinely already expired from a previous session
-      if (!isSubmittingRef.current) {
-        toast('Time is up! Submitting your assessment...', 'info');
-        handleAutoSubmitRef.current();
+  // 5. Timers (overall and current section), both from server deadlines
+  const refreshPaperState = useCallback(async () => {
+    const activeAttempt = attemptRef.current;
+    if (!activeAttempt || isSubmittingRef.current) return;
+    try {
+      const state = await testService.getAttemptState(activeAttempt.id);
+      if (state.status === 'submitted' || state.status === 'auto_submitted') {
+        finishAfterServerSubmitRef.current(activeAttempt.id);
+        return;
       }
-      return;
+      if (state.serverTime) serverOffsetMsRef.current = Date.parse(state.serverTime) - Date.now();
+      setPaperState((prev) => {
+        if (prev && state.currentSectionIndex !== prev.currentSectionIndex) {
+          // The server moved on to the next section: jump to its first question
+          const idx = questionsRef.current.findIndex((q) => (q.sectionIndex ?? 0) === (state.currentSectionIndex ?? 0));
+          if (idx >= 0) setCurrentIdx(idx);
+        }
+        return state;
+      });
+      setViolations(state.strikes ?? 0);
+      setIsPaused(state.status === 'paused');
+    } catch (err) {
+      console.warn('State refresh failed:', err);
     }
-    
-    const interval = setInterval(() => {
-      const remaining = calcRemaining();
+  }, []);
+
+  // Poll the server: quickly while paused (to notice the trainer resuming), slowly otherwise
+  useEffect(() => {
+    if (!attempt) return;
+    const timer = window.setInterval(refreshPaperState, isPaused ? 4000 : 20000);
+    return () => window.clearInterval(timer);
+  }, [attempt?.id, isPaused, refreshPaperState]);
+
+  useEffect(() => {
+    if (!attempt || !paperState?.expiresAt) return;
+    const expiresAtMs = Date.parse(paperState.expiresAt);
+    const currentSection = paperState.sequentialSections
+      ? paperState.sections?.[paperState.currentSectionIndex ?? 0]
+      : undefined;
+    const sectionEndsMs = currentSection?.endsAt ? Date.parse(currentSection.endsAt) : null;
+    const serverNow = () => Date.now() + serverOffsetMsRef.current;
+    let sectionRefreshRequested = false;
+
+    const tick = () => {
+      const remaining = Math.max(0, Math.floor((expiresAtMs - serverNow()) / 1000));
       setTimeLeft(remaining);
-      
-      if (remaining <= 0 && !isSubmittingRef.current) {
+      if (sectionEndsMs !== null) {
+        const sectionRemaining = Math.max(0, Math.floor((sectionEndsMs - serverNow()) / 1000));
+        setSectionTimeLeft(sectionRemaining);
+        if (sectionRemaining <= 0 && !sectionRefreshRequested) {
+          sectionRefreshRequested = true;
+          toast('Time is up for this section. Moving to the next section.', 'info');
+          refreshPaperState();
+        }
+      } else {
+        setSectionTimeLeft(null);
+      }
+      if (remaining <= 0 && !isSubmittingRef.current && !isPausedRef.current) {
         toast('Time is up! Submitting your assessment...', 'info');
         handleAutoSubmitRef.current();
       }
-    }, 1000);
-    
-    return () => clearInterval(interval);
-  }, [attempt?.id, attempt?.status, attempt?.startedAt, attempt?.expiresAt, test?.settings?.duration, toast]);
+    };
+    tick();
+    const interval = window.setInterval(tick, 1000);
+    return () => window.clearInterval(interval);
+  }, [attempt?.id, paperState, toast, refreshPaperState]);
+
+  // 5b. Second screen check (Chrome / Edge report this through window.screen.isExtended)
+  useEffect(() => {
+    if (!attempt || isTouchDevice) return;
+    const scr = window.screen as Screen & {
+      isExtended?: boolean;
+      addEventListener?: (type: string, cb: () => void) => void;
+      removeEventListener?: (type: string, cb: () => void) => void;
+    };
+    if (typeof scr.isExtended !== 'boolean') return;
+    let lastReported = 0;
+    const check = () => {
+      const extended = !!scr.isExtended;
+      setMultipleScreens(extended);
+      if (extended && !isPausedRef.current && Date.now() - lastReported > 60000) {
+        lastReported = Date.now();
+        registerViolationRef.current('MULTIPLE_SCREENS', 'A second screen is connected');
+      }
+    };
+    check();
+    const timer = window.setInterval(check, 5000);
+    scr.addEventListener?.('change', check);
+    return () => {
+      window.clearInterval(timer);
+      scr.removeEventListener?.('change', check);
+    };
+  }, [attempt?.id, isTouchDevice]);
+
+  // 5c. Side panel check: a browser side panel (Gemini, Copilot, etc.) narrows the page while the window stays the same width
+  useEffect(() => {
+    if (!attempt || isTouchDevice) return;
+    const baseline = {
+      gap: window.outerWidth - window.innerWidth,
+      dpr: window.devicePixelRatio,
+    };
+    let lastReported = 0;
+    const check = () => {
+      if (window.devicePixelRatio !== baseline.dpr) {
+        // Zoom changed: start measuring again from here
+        baseline.gap = window.outerWidth - window.innerWidth;
+        baseline.dpr = window.devicePixelRatio;
+        return;
+      }
+      const gap = window.outerWidth - window.innerWidth;
+      if (gap - baseline.gap > 200 && document.hasFocus() && !isPausedRef.current && Date.now() - lastReported > 60000) {
+        lastReported = Date.now();
+        registerViolationRef.current('SIDE_PANEL_SUSPECTED', 'The page got narrower: a browser side panel (such as an AI assistant) may be open');
+      }
+    };
+    const timer = window.setInterval(check, 3000);
+    window.addEventListener('resize', check);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('resize', check);
+    };
+  }, [attempt?.id, isTouchDevice]);
 
   // 6. Fullscreen lockdown & re-entry manager
   useEffect(() => {
@@ -545,17 +685,29 @@ export const TestAttempt = () => {
     setAttempt({ ...attempt, answers: newAnswers });
     syncService.saveAnswerLocal(attempt.id, newAnswers);
     
-    // Direct Online DB Sync
-    const summary = calculateProctoringSummary(violationLogs);
-    syncService.syncAnswerDirect(
-      attempt.id,
-      qId,
-      option,
-      'answered',
-      violations,
-      violationLogs,
-      summary
-    );
+    syncService.syncAnswerDirect(attempt.id, qId, option, 'answered');
+  };
+
+  // Fill in the blank / written answers: save locally at once, send to the server after a short pause in typing
+  const handleTextAnswerChange = (qId: string, text: string) => {
+    if (!attempt || isPaused) return;
+    const hasText = text.trim().length > 0;
+    const prevStatus = attempt.answers[qId]?.status;
+    const nextStatus = prevStatus === 'marked' ? 'marked' : hasText ? 'answered' : 'visited';
+    const newAnswers = {
+      ...attempt.answers,
+      [qId]: { ...(attempt.answers[qId] ?? { questionId: qId, selectedOption: null }), questionId: qId, textAnswer: text, status: nextStatus as any }
+    };
+    setAttempt({ ...attempt, answers: newAnswers });
+    syncService.saveAnswerLocal(attempt.id, newAnswers);
+
+    const timers = textSaveTimersRef.current;
+    if (timers[qId]) window.clearTimeout(timers[qId]);
+    const attemptId = attempt.id;
+    timers[qId] = window.setTimeout(() => {
+      delete timers[qId];
+      syncService.syncAnswerDirect(attemptId, qId, null, nextStatus, undefined, undefined, undefined, text);
+    }, 800);
   };
 
   const handleClearResponse = () => {
@@ -565,28 +717,22 @@ export const TestAttempt = () => {
     const nextStatus = isMarked ? 'marked' : 'visited';
     const newAnswers = {
       ...attempt.answers,
-      [qId]: { ...attempt.answers[qId], questionId: qId, selectedOption: null, status: nextStatus as any }
+      [qId]: { ...attempt.answers[qId], questionId: qId, selectedOption: null, textAnswer: null, status: nextStatus as any }
     };
     setAttempt({ ...attempt, answers: newAnswers });
     syncService.saveAnswerLocal(attempt.id, newAnswers);
 
-    const summary = calculateProctoringSummary(violationLogs);
-    syncService.syncAnswerDirect(
-      attempt.id,
-      qId,
-      null,
-      nextStatus,
-      violations,
-      violationLogs,
-      summary
-    );
+    const qType = questions[currentIdx]?.type;
+    const isText = qType === 'FILL_BLANK' || qType === 'SUBJECTIVE';
+    syncService.syncAnswerDirect(attempt.id, qId, null, nextStatus, undefined, undefined, undefined, isText ? '' : undefined);
   };
 
   const handleMarkReview = () => {
     if (!attempt || !questions[currentIdx]) return;
     const qId = questions[currentIdx].id;
     const isCurrentlyMarked = attempt.answers[qId]?.status === 'marked';
-    const newStatus = isCurrentlyMarked ? (attempt.answers[qId]?.selectedOption ? 'answered' : 'visited') : 'marked';
+    const hasAnswer = !!attempt.answers[qId]?.selectedOption || !!attempt.answers[qId]?.textAnswer?.trim();
+    const newStatus = isCurrentlyMarked ? (hasAnswer ? 'answered' : 'visited') : 'marked';
     
     const newAnswers = {
       ...attempt.answers,
@@ -596,20 +742,20 @@ export const TestAttempt = () => {
     setAttempt({ ...attempt, answers: newAnswers });
     syncService.saveAnswerLocal(attempt.id, newAnswers);
 
-    const summary = calculateProctoringSummary(violationLogs);
-    syncService.syncAnswerDirect(
-      attempt.id,
-      qId,
-      attempt.answers[qId]?.selectedOption || null,
-      newStatus,
-      violations,
-      violationLogs,
-      summary
-    );
+    syncService.syncAnswerDirect(attempt.id, qId, attempt.answers[qId]?.selectedOption || null, newStatus);
+  };
+
+  const isQuestionLocked = (index: number) => {
+    if (!paperState?.sequentialSections) return false;
+    return (questions[index]?.sectionIndex ?? 0) !== (paperState.currentSectionIndex ?? 0);
   };
 
   const navigateQuestion = (index: number) => {
     if (index >= 0 && index < questions.length) {
+      if (isQuestionLocked(index)) {
+        toast('That question is in another section. Sections are taken in order.', 'info');
+        return;
+      }
       if (index < currentIdx && test && !test.settings?.allowBackNavigation) {
         toast('Back navigation is disabled for this assessment.', 'info');
         return;
@@ -631,89 +777,92 @@ export const TestAttempt = () => {
           setAttempt({ ...attempt, answers: newAnswers });
           syncService.saveAnswerLocal(attempt.id, newAnswers);
           
-          const summary = calculateProctoringSummary(violationLogs);
-          syncService.syncAnswerDirect(
-            attempt.id,
-            qId,
-            null,
-            'visited',
-            violations,
-            violationLogs,
-            summary
-          );
+          syncService.syncAnswerDirect(attempt.id, qId, null, 'visited');
         }
       }
     }
   };
 
-  // 8. Auto-submit & Normal Submit Flow
-  const handleAutoSubmit = async (customLogs?: ViolationLog[], customViolations?: number) => {
+  // 8. Submit flows
+  const flushPendingTextAnswers = () => {
+    // Text typed in the last moment is sent along with the submit, so cancel the delayed saves
+    Object.values(textSaveTimersRef.current).forEach((t) => window.clearTimeout(t));
+    textSaveTimersRef.current = {};
+  };
+
+  const leaveExam = async (attemptId: string) => {
+    stopAllMediaTracks();
+    syncService.clearLocalAttempt(attemptId);
+    sessionStorage.removeItem(`lms_exam_open_${attemptId}`);
+    await exitFullscreenSafe();
+    navigate(`/student/results/${attemptId}`);
+  };
+
+  // The server already closed the attempt (strike limit or deadline): just leave
+  finishAfterServerSubmitRef.current = async (attemptId: string) => {
+    if (isSubmittingRef.current) return;
+    setIsSubmitting(true);
+    isSubmittingRef.current = true;
+    flushPendingTextAnswers();
+    await leaveExam(attemptId);
+  };
+
+  const submitNow = async (isAuto: boolean) => {
     const activeAttempt = attemptRef.current;
-    const activeTest = testRef.current;
     if (!activeAttempt || isSubmittingRef.current) return;
     setIsSubmitting(true);
     isSubmittingRef.current = true;
-
+    flushPendingTextAnswers();
     try {
-      const logsToSave = customLogs || violationLogsRef.current;
-      const countToSave = customViolations !== undefined ? customViolations : violationsRef.current;
-      const summary = calculateProctoringSummary(logsToSave);
-
-      await testService.submitAttempt(
-        activeAttempt.id,
-        true,
-        activeAttempt.answers,
-        countToSave,
-        logsToSave,
-        summary
-      );
-
-      stopAllMediaTracks();
-      syncService.clearLocalAttempt(activeAttempt.id);
-      await exitFullscreenSafe();
-      navigate(`/student/results/${activeAttempt.id}`);
+      await testService.submitAttempt(activeAttempt.id, isAuto, activeAttempt.answers);
+      await leaveExam(activeAttempt.id);
     } catch (e: any) {
-      console.error('Auto-submit failed:', e);
-      toast(e?.response?.data?.detail || e?.message || 'Failed to auto-submit assessment. Please click Submit manually.', 'error');
+      const detail = e?.response?.data?.detail || '';
+      if (typeof detail === 'string' && detail.toLowerCase().includes('already been submitted')) {
+        await leaveExam(activeAttempt.id);
+        return;
+      }
+      console.error('Submit failed:', e);
+      toast(detail || e?.message || 'Failed to submit assessment. Please try again.', 'error');
       setIsSubmitting(false);
       isSubmittingRef.current = false;
     }
   };
+
+  const handleAutoSubmit = async () => submitNow(true);
   handleAutoSubmitRef.current = handleAutoSubmit;
 
   const handleSubmitClick = () => {
-    if (!attempt || isSubmitting) return;
+    if (!attempt || isSubmitting || isPaused) return;
     setShowSubmitModal(true);
   };
 
-  const handleConfirmFinalSubmit = async () => {
-    const activeAttempt = attemptRef.current;
-    if (!activeAttempt || isSubmittingRef.current) return;
-    setIsSubmitting(true);
-    isSubmittingRef.current = true;
+  const handleConfirmFinalSubmit = async () => submitNow(false);
 
+  const currentSectionIdx = paperState?.currentSectionIndex ?? 0;
+  const sectionCount = paperState?.sections?.length ?? 0;
+  const hasNextSection = !!paperState?.sequentialSections && currentSectionIdx < sectionCount - 1;
+
+  const handleGoToNextSection = async () => {
+    if (!attempt) return;
+    setShowNextSectionConfirm(false);
+    flushPendingTextAnswers();
+    // Send any text still waiting to be saved before the section locks
+    const sectionQs = questions.filter((q) => (q.sectionIndex ?? 0) === currentSectionIdx && (q.type === 'FILL_BLANK' || q.type === 'SUBJECTIVE'));
+    await Promise.all(sectionQs.map((q) => {
+      const ans = attempt.answers[q.id];
+      return ans?.textAnswer !== undefined
+        ? syncService.syncAnswerDirect(attempt.id, q.id, null, ans.status, undefined, undefined, undefined, ans.textAnswer ?? '')
+        : Promise.resolve(true);
+    }));
     try {
-      const logsToSave = violationLogsRef.current;
-      const countToSave = violationsRef.current;
-      const summary = calculateProctoringSummary(logsToSave);
-      await testService.submitAttempt(
-        activeAttempt.id,
-        false,
-        activeAttempt.answers,
-        countToSave,
-        logsToSave,
-        summary
-      );
-
-      stopAllMediaTracks();
-      syncService.clearLocalAttempt(activeAttempt.id);
-      await exitFullscreenSafe();
-      navigate(`/student/results/${activeAttempt.id}`);
+      const state = await testService.goToNextSection(attempt.id);
+      setPaperState(state);
+      const idx = questions.findIndex((q) => (q.sectionIndex ?? 0) === (state.currentSectionIndex ?? 0));
+      if (idx >= 0) setCurrentIdx(idx);
     } catch (e: any) {
-      console.error('Final submit failed:', e);
-      toast(e?.response?.data?.detail || e?.message || 'Failed to submit assessment. Please try again.', 'error');
-      setIsSubmitting(false);
-      isSubmittingRef.current = false;
+      toast(e?.response?.data?.detail || 'Could not move to the next section.', 'error');
+      refreshPaperState();
     }
   };
 
@@ -728,12 +877,21 @@ export const TestAttempt = () => {
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
-  if (!test || !attempt || questions.length === 0 || timeLeft === null) {
+  if (!test || !attempt || questions.length === 0 || timeLeft === null || !paperState) {
     return <div className="h-screen flex items-center justify-center bg-slate-900 text-white font-medium">Initializing secure assessment environment...</div>;
   }
 
   const currentQ = questions[currentIdx];
   const currentAnswer = attempt.answers[currentQ.id];
+  const currentType = (currentQ.type || 'MCQ').toUpperCase();
+  const isTextQuestion = currentType === 'FILL_BLANK' || currentType === 'SUBJECTIVE';
+  const hasCurrentAnswer = !!currentAnswer?.selectedOption || !!currentAnswer?.textAnswer?.trim();
+  const sections = paperState.sections || [];
+  const currentSection = sections[currentSectionIdx];
+  const isLastInSection = paperState.sequentialSections
+    ? (questions[currentIdx + 1]?.sectionIndex ?? -1) !== (currentQ.sectionIndex ?? 0)
+    : false;
+  const positionLetters = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
 
   return (
     <div className="fixed inset-0 bg-slate-50 z-50 flex flex-col select-none relative overflow-hidden" ref={containerRef}>
@@ -817,6 +975,18 @@ export const TestAttempt = () => {
             <Clock className="h-4 w-4 sm:h-5 sm:w-5" />
             {formatTime(timeLeft)}
           </div>
+
+          {sectionTimeLeft !== null && (
+            <div
+              className={`hidden sm:flex items-center gap-1.5 px-3 py-1 rounded-full font-mono text-sm font-bold ${
+                sectionTimeLeft < 120 ? 'bg-amber-500 text-white animate-pulse' : 'bg-slate-800 text-slate-200'
+              }`}
+              title="Time left in this section"
+            >
+              <Layers className="h-4 w-4" />
+              {formatTime(sectionTimeLeft)}
+            </div>
+          )}
           
           <Button 
             variant="primary" 
@@ -835,12 +1005,43 @@ export const TestAttempt = () => {
         {/* Left: Question Area */}
         <div className="flex-1 flex flex-col bg-white border-r border-slate-200 overflow-y-auto">
           <div className="p-4 sm:p-6 lg:p-8 max-w-4xl mx-auto w-full">
+            {sections.length > 1 && (
+              <div className="flex flex-wrap gap-2 mb-4">
+                {sections.map((sec) => {
+                  const isCurrent = paperState.sequentialSections ? sec.index === currentSectionIdx : sec.index === (currentQ.sectionIndex ?? 0);
+                  return (
+                    <span
+                      key={sec.index}
+                      className={`text-xs px-3 py-1 rounded-full border font-medium ${
+                        isCurrent
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : sec.state === 'done'
+                            ? 'bg-slate-100 text-slate-400 border-slate-200 line-through'
+                            : 'bg-white text-slate-600 border-slate-300'
+                      }`}
+                    >
+                      {sec.index + 1}. {sec.title}
+                      {sec.durationMinutes ? ` · ${sec.durationMinutes} min` : ''}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+            {currentSection?.instructions && paperState.sequentialSections && (
+              <p className="mb-4 text-sm text-slate-600 bg-blue-50 border border-blue-100 rounded-lg p-3 whitespace-pre-wrap">
+                {currentSection.instructions}
+              </p>
+            )}
+
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end mb-4 sm:mb-6 pb-3 sm:pb-4 border-b gap-2">
               <div>
                 <span className="text-sm font-semibold text-blue-600 uppercase tracking-wider">Question {currentIdx + 1} of {questions.length}</span>
                 <span className="ml-3 text-xs bg-slate-100 text-slate-600 px-2 py-1 rounded">{currentQ.category}</span>
               </div>
-              <span className="text-sm font-medium text-slate-500">Marks: {currentQ.marks}</span>
+              <span className="text-sm font-medium text-slate-500">
+                Marks: {currentQ.marks}
+                {currentQ.negativeMarks ? <span className="ml-2 text-rose-600">(−{currentQ.negativeMarks} if wrong)</span> : null}
+              </span>
             </div>
 
             <h2 className="text-base sm:text-xl font-medium text-slate-900 mb-4 sm:mb-6 whitespace-pre-wrap leading-relaxed">
@@ -857,11 +1058,50 @@ export const TestAttempt = () => {
               </div>
             )}
 
+            {currentType === 'FILL_BLANK' && (
+              <div>
+                <label htmlFor={`fb-${currentQ.id}`} className="block text-sm font-medium text-slate-600 mb-2">Your answer</label>
+                <input
+                  id={`fb-${currentQ.id}`}
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  maxLength={500}
+                  disabled={isPaused}
+                  value={currentAnswer?.textAnswer ?? ''}
+                  onChange={(e) => handleTextAnswerChange(currentQ.id, e.target.value)}
+                  className="w-full rounded-xl border-2 border-slate-200 focus:border-blue-600 focus:outline-none px-4 py-3 text-base"
+                  placeholder="Type the missing word or value"
+                />
+              </div>
+            )}
+
+            {currentType === 'SUBJECTIVE' && (
+              <div>
+                <label htmlFor={`wr-${currentQ.id}`} className="block text-sm font-medium text-slate-600 mb-2">Your answer</label>
+                <textarea
+                  id={`wr-${currentQ.id}`}
+                  rows={10}
+                  spellCheck
+                  maxLength={20000}
+                  disabled={isPaused}
+                  value={currentAnswer?.textAnswer ?? ''}
+                  onChange={(e) => handleTextAnswerChange(currentQ.id, e.target.value)}
+                  className="w-full rounded-xl border-2 border-slate-200 focus:border-blue-600 focus:outline-none px-4 py-3 text-base leading-relaxed"
+                  placeholder="Write your answer here. It saves as you type."
+                />
+                <p className="mt-1 text-xs text-slate-400 text-right">
+                  {(currentAnswer?.textAnswer ?? '').trim() ? (currentAnswer?.textAnswer ?? '').trim().split(/\s+/).length : 0} words
+                </p>
+              </div>
+            )}
+
+            {!isTextQuestion && (
             <div className="space-y-3 sm:space-y-4">
               {(Object.keys(currentQ.options || {}).length > 0
                 ? Object.keys(currentQ.options).filter((k) => currentQ.options[k as keyof typeof currentQ.options] !== undefined && currentQ.options[k as keyof typeof currentQ.options] !== '')
                 : ['A', 'B', 'C', 'D']
-              ).map((opt) => (
+              ).map((opt, position) => (
                 <label 
                   key={opt} 
                   className={`flex items-center p-3 sm:p-4 rounded-xl border-2 cursor-pointer transition-all ${
@@ -875,29 +1115,31 @@ export const TestAttempt = () => {
                     name={`q-${currentQ.id}`}
                     className="h-5 w-5 text-blue-600 border-slate-300 focus:ring-blue-500 cursor-pointer"
                     checked={currentAnswer?.selectedOption === opt}
+                    disabled={isPaused}
                     onChange={() => handleAnswerSelect(opt)}
                   />
                   <div className="ml-4 flex-1">
-                    <span className="font-semibold text-slate-900 mr-2">{opt}.</span>
+                    <span className="font-semibold text-slate-900 mr-2">{positionLetters[position] ?? opt}.</span>
                     <span className="text-slate-700">{currentQ.options[opt as keyof typeof currentQ.options]}</span>
                   </div>
                 </label>
               ))}
             </div>
+            )}
           </div>
 
           <div className="mt-auto p-3 sm:p-6 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-2 sm:gap-0 shrink-0 sticky bottom-0">
             <Button 
               variant="outline" 
               onClick={() => navigateQuestion(currentIdx - 1)}
-              disabled={currentIdx === 0 || (!test.settings.allowBackNavigation)}
+              disabled={currentIdx === 0 || (!test.settings.allowBackNavigation) || isQuestionLocked(currentIdx - 1)}
               className="text-xs sm:text-sm"
             >
               <ChevronLeft className="mr-1 sm:mr-2 h-4 w-4" /> Previous
             </Button>
 
             <div className="flex gap-2 sm:gap-3">
-              {currentAnswer?.selectedOption && (
+              {hasCurrentAnswer && (
                 <Button variant="outline" onClick={handleClearResponse} className="flex-1 sm:flex-none text-xs sm:text-sm">
                   Clear
                 </Button>
@@ -910,11 +1152,17 @@ export const TestAttempt = () => {
                 onClick={() =>
                   currentIdx === questions.length - 1
                     ? handleSubmitClick()
-                    : navigateQuestion(currentIdx + 1)
+                    : isLastInSection && hasNextSection
+                      ? setShowNextSectionConfirm(true)
+                      : navigateQuestion(currentIdx + 1)
                 }
                 className="flex-1 sm:flex-none bg-blue-600 hover:bg-blue-700 font-bold text-xs sm:text-sm"
               >
-                {currentIdx === questions.length - 1 ? 'Review & Submit' : 'Next'} <ChevronRight className="ml-1 sm:ml-2 h-4 w-4" />
+                {currentIdx === questions.length - 1
+                  ? 'Review & Submit'
+                  : isLastInSection && hasNextSection
+                    ? 'Next section'
+                    : 'Next'} <ChevronRight className="ml-1 sm:ml-2 h-4 w-4" />
               </Button>
             </div>
           </div>
@@ -965,16 +1213,19 @@ export const TestAttempt = () => {
                 <div className="grid grid-cols-5 gap-2 mb-6">
                   {questions.map((q, idx) => {
                     const status = attempt.answers[q.id]?.status || 'not_visited';
+                    const locked = isQuestionLocked(idx);
                     let bgColor = 'bg-white border-slate-300 text-slate-600'; // not visited
                     
                     if (status === 'answered') bgColor = 'bg-green-500 border-green-600 text-white';
                     else if (status === 'marked') bgColor = 'bg-amber-500 border-amber-600 text-white';
                     else if (status === 'visited') bgColor = 'bg-red-500 border-red-600 text-white';
+                    if (locked) bgColor += ' opacity-30 cursor-not-allowed';
                     
                     return (
                       <button
                         key={q.id}
                         onClick={() => navigateQuestion(idx)}
+                        title={q.sectionTitle ? `${q.sectionTitle}${locked ? ' (locked)' : ''}` : undefined}
                         className={`h-9 w-9 rounded-lg border flex items-center justify-center text-xs font-bold transition-transform hover:scale-105 ${bgColor} ${currentIdx === idx ? 'ring-2 ring-blue-600 ring-offset-2' : ''}`}
                       >
                         {idx + 1}
@@ -1021,9 +1272,54 @@ export const TestAttempt = () => {
         onJumpToQuestion={handleJumpToQuestionFromModal}
       />
 
+      {/* Second screen banner */}
+      {multipleScreens && !isPaused && (
+        <div className="fixed top-16 inset-x-0 z-[60] flex justify-center px-4 pointer-events-none">
+          <div className="flex items-center gap-2 bg-rose-600 text-white text-sm font-medium px-4 py-2 rounded-full shadow-lg">
+            <MonitorX className="h-4 w-4" />
+            A second screen is connected. Disconnect it to avoid more strikes.
+          </div>
+        </div>
+      )}
+
+      {/* Move to next section */}
+      {showNextSectionConfirm && (
+        <div className="fixed inset-0 z-[70] bg-slate-950/70 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl">
+            <h2 className="text-lg font-bold text-slate-900 mb-2">Go to the next section?</h2>
+            <p className="text-sm text-slate-600 mb-6">
+              You can't come back to <strong>{currentSection?.title}</strong> after you move on. Unanswered questions in it stay unanswered.
+            </p>
+            <div className="flex justify-end gap-3">
+              <Button variant="outline" onClick={() => setShowNextSectionConfirm(false)}>Stay here</Button>
+              <Button className="bg-blue-600 hover:bg-blue-700" onClick={handleGoToNextSection}>Go to next section</Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Paused for trainer review (strike limit reached) */}
+      {isPaused && (
+        <div className="fixed inset-0 z-[100000] bg-slate-950/95 flex items-center justify-center p-4 select-none" role="alertdialog" aria-modal="true">
+          <div className="bg-slate-900 border-2 border-amber-500/80 rounded-2xl max-w-lg w-full p-8 text-center text-white shadow-2xl">
+            <div className="h-16 w-16 bg-amber-500/20 text-amber-400 rounded-full flex items-center justify-center mx-auto mb-5">
+              <PauseCircle className="h-9 w-9" />
+            </div>
+            <h2 className="text-2xl font-black mb-2">Your test is paused</h2>
+            <p className="text-slate-300 text-sm mb-6 leading-relaxed">
+              You reached {pauseAt} strikes, so your test has been paused and sent to your trainer for review.
+              Stay on this page. It continues automatically when your trainer resumes it, and the time you spend waiting is given back.
+            </p>
+            <div className="bg-slate-800/80 border border-slate-700 rounded-xl p-4 text-sm">
+              Strikes: <strong>{violations}</strong>. At {maxViolations} strikes the test is submitted automatically.
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Mandatory Fullscreen Blocker Overlay */}
       <FullscreenWarningModal
-        isOpen={showFullscreenModal}
+        isOpen={showFullscreenModal && !isPaused}
         violations={violations}
         maxViolations={maxViolations}
         onReEnterFullscreen={handleReEnterFullscreen}

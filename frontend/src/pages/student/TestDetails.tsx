@@ -112,7 +112,7 @@ export const TestDetails = () => {
             <div className="flex flex-col gap-2 shrink-0 bg-slate-50 p-4 rounded-xl border border-slate-100">
               <div className="flex justify-between gap-8 text-sm">
                 <span className="text-slate-500">Questions</span>
-                <span className="font-semibold text-slate-900">{test.questionIds?.length ?? 0}</span>
+                <span className="font-semibold text-slate-900">{(test.settings as { questionsPerStudent?: number } | undefined)?.questionsPerStudent ?? test.questionIds?.length ?? 0}</span>
               </div>
               <div className="flex justify-between gap-8 text-sm items-center">
                 <span className="text-slate-500 flex items-center gap-1.5">
@@ -160,7 +160,7 @@ export const TestDetails = () => {
               </li>
               <li className="flex gap-3 text-red-700 font-medium">
                 <span className="text-red-600 font-bold">•</span>
-                A maximum of 3 proctoring violations is permitted before automatic submission and exam disqualification.
+                Proctoring warnings are counted. At {test.settings?.strikePauseAt ?? 3} warnings the test is paused until the invigilator lets you continue; at {test.settings?.strikeSubmitAt ?? 5} it is submitted automatically.
               </li>
               {test.settings.negativeMarking && (
                 <li className="flex gap-3">

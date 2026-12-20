@@ -3,6 +3,7 @@ import { NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { 
   LayoutDashboard, 
+  Link2,
   Database, 
   Upload, 
   FileText, 
@@ -32,6 +33,7 @@ export const AdminSidebar = () => {
     { label: 'Dashboard',        icon: LayoutDashboard, path: '/admin/dashboard' },
     { label: 'Management',       icon: LayoutDashboard, path: '/admin/management' },
     { label: 'Tests',             icon: FileText,        path: '/admin/tests' },
+    { label: 'Exam Day',          icon: Link2,           path: '/admin/exam-day' },
     { label: 'Schedule Test',     icon: Calendar,        path: '/admin/tests/schedule' },
     { label: 'Students',          icon: Users,           path: '/admin/students' },
     { label: 'Results',           icon: BarChart,        path: '/admin/results' },

@@ -3,6 +3,7 @@ import { NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { 
   LayoutDashboard, 
+  Link2,
   Database, 
   Upload, 
   FileText, 
@@ -40,6 +41,7 @@ export const InstitutionSidebar = () => {
 
   const secondaryNav = [
     { label: 'Tests',            icon: FileText,        path: '/institution/tests' },
+    { label: 'Exam Day',          icon: Link2,           path: '/institution/exam-day' },
     { label: 'Schedule Test',    icon: Calendar,        path: '/institution/tests/schedule' },
     { label: 'Question Banks',   icon: Database,        path: '/institution/question-bank' },
     { label: 'Upload Questions', icon: Upload,          path: '/institution/question-bank/upload' },

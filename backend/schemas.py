@@ -258,6 +258,7 @@ class Question(QuestionBase):
     question: Optional[str] = None
     category: Optional[str] = None
     correctAnswer: Optional[str] = None
+    acceptedAnswers: Optional[List[str]] = None
     class Config:
         from_attributes = True
 
@@ -278,6 +279,10 @@ class ExamQuestion(BaseModel):
     marks: float = 1.0
     category: Optional[str] = None
     options: Optional[Any] = None
+    negativeMarks: Optional[float] = None
+    sectionIndex: Optional[int] = None
+    sectionId: Optional[str] = None
+    sectionTitle: Optional[str] = None
     class Config:
         from_attributes = True
 
@@ -292,6 +297,9 @@ class ReviewQuestion(BaseModel):
     category: Optional[str] = None
     options: Optional[Any] = None
     userSelectedOption: Optional[str] = None
+    textAnswer: Optional[str] = None
+    marksAwarded: Optional[float] = None
+    acceptedAnswers: Optional[List[str]] = None
     isCorrect: Optional[bool] = None
     correctAnswer: Optional[str] = None
     explanation: Optional[str] = None
@@ -311,6 +319,7 @@ class QuestionCreate(BaseModel):
     tags: Optional[str] = None
     category: Optional[str] = None
     correctAnswer: Optional[str] = None
+    acceptedAnswers: Optional[Any] = None # FILL_BLANK: list of accepted answers, or "a|b"
     options: Optional[Any] = None # List[Dict] or Dict[str, str]
 
 # --- Tests & Scheduling ---
@@ -391,6 +400,12 @@ class AttemptBase(BaseModel):
     answers: Optional[Dict[str, Any]] = None
     violationLogs: Optional[List[Any]] = None
     proctoringSummary: Optional[Dict[str, Any]] = None
+    strikes: Optional[int] = 0
+    flagged: Optional[bool] = False
+    flagReason: Optional[str] = None
+    reviewStatus: Optional[str] = None
+    gradingStatus: Optional[str] = None
+    currentSectionIndex: Optional[int] = 0
 
 class Attempt(AttemptBase):
     class Config:
@@ -435,6 +450,7 @@ class SyncAnswerRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     questionId: Optional[str] = None
     selectedOption: Optional[Any] = None
+    textAnswer: Optional[str] = None  # FILL_BLANK and SUBJECTIVE answers
     status: Optional[str] = None
     violations: Optional[int] = None
     violationLogs: Optional[List[Any]] = None

@@ -43,6 +43,8 @@ import { VideoLibrary } from './pages/student/Videos';
 
 // Code-split heavy ML (TensorFlow/COCO-SSD), charting, and Excel bundles
 const TestAttempt = lazy(() => import('./pages/student/TestAttempt').then((m) => ({ default: m.TestAttempt })));
+const ExamDay = lazy(() => import('./pages/trainer/ExamDay').then((m) => ({ default: m.ExamDay })));
+const OpenExam = lazy(() => import('./pages/student/OpenExam').then((m) => ({ default: m.OpenExam })));
 const QuestionBankUpload = lazy(() => import('./pages/trainer/QuestionBankUpload').then((m) => ({ default: m.QuestionBankUpload })));
 const TrainerAnalytics = lazy(() => import('./pages/trainer/Analytics').then((m) => ({ default: m.TrainerAnalytics })));
 const StudentAnalytics = lazy(() => import('./pages/student/Analytics').then((m) => ({ default: m.StudentAnalytics })));
@@ -88,6 +90,8 @@ function App() {
               <Route path="/student/register" element={<StudentRegister />} />
               <Route path="/admin/login" element={<AdminLogin />} />
               <Route path="/institution/login" element={<InstitutionLogin />} />
+              <Route path="/exam" element={<OpenExam />} />
+              <Route path="/exam/:code" element={<OpenExam />} />
 
               {/* Admin Routes - Strictly Protected */}
               <Route element={<ProtectedRoute allowedRole="admin" />}>
@@ -104,6 +108,8 @@ function App() {
                   <Route path="/admin/analytics" element={<AdminAnalytics />} />
                   <Route path="/admin/students" element={<TrainerStudents />} />
                   <Route path="/admin/results" element={<TrainerResults />} />
+                  <Route path="/admin/exam-day" element={<ExamDay />} />
+                  <Route path="/admin/exam-day/:code" element={<ExamDay />} />
                   <Route path="/admin/materials" element={<TrainerMaterials />} />
                   <Route path="/admin/quizzes" element={<LiveQuizzes />} />
                   <Route path="/admin/games" element={<Games />} />
@@ -126,6 +132,8 @@ function App() {
                   <Route path="/institution/students" element={<InstitutionStudents />} />
                   <Route path="/institution/analytics" element={<InstitutionAnalytics />} />
                   <Route path="/institution/results" element={<TrainerResults />} />
+                  <Route path="/institution/exam-day" element={<ExamDay />} />
+                  <Route path="/institution/exam-day/:code" element={<ExamDay />} />
                   <Route path="/institution/trainers" element={<InstitutionTrainers />} />
                   <Route path="/institution/materials" element={<TrainerMaterials />} />
                   <Route path="/institution/videos" element={<VideoLibrary />} />
@@ -149,6 +157,8 @@ function App() {
                   <Route path="/trainer/videos" element={<VideoLibrary />} />
                   <Route path="/trainer/students" element={<TrainerStudents />} />
                   <Route path="/trainer/results" element={<TrainerResults />} />
+                  <Route path="/trainer/exam-day" element={<ExamDay />} />
+                  <Route path="/trainer/exam-day/:code" element={<ExamDay />} />
                 </Route>
               </Route>
 

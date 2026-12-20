@@ -23,6 +23,7 @@ from auth import (
 )
 import rate_limiter
 import storage_service
+import exam_engine
 
 attempt_creation_lock = threading.Lock()
 
@@ -418,14 +419,20 @@ def create_attempt(
             in_prog = db.query(models.Attempt).filter(
                 models.Attempt.studentId == st_id,
                 models.Attempt.scheduleId == schedule_id,
-                models.Attempt.status == "in_progress"
+                models.Attempt.status.in_(exam_engine.ACTIVE_STATUSES)
             ).first()
             if in_prog:
-                if _is_attempt_expired(in_prog):
+                if in_prog.status == "in_progress" and _is_attempt_expired(in_prog):
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
                         detail="Your active attempt has expired. Please submit or contact your trainer."
                     )
+                # Resuming: make sure the paper exists and note the reopen for the trainer
+                exam_engine.ensure_plan(db, in_prog, test)
+                exam_engine.advance_expired_sections(in_prog, in_prog.questionPlan)
+                in_prog.reloadCount = int(in_prog.reloadCount or 0) + 1
+                db.commit()
+                db.refresh(in_prog)
                 return in_prog
 
             now_dt = datetime.datetime.now(datetime.timezone.utc)
@@ -480,9 +487,15 @@ def create_attempt(
             testId=test.id,
             status="in_progress",
             startedAt=now,
-            violations=0
+            sectionStartedAt=now,
+            currentSectionIndex=0,
+            violations=0,
+            strikes=0
         )
         db.add(db_att)
+        # Draw this student's own paper now so it is fixed for the whole attempt
+        seed = exam_engine.paper_seed(db, st_id, schedule_id, a_id)
+        db_att.questionPlan_json = json.dumps(exam_engine.build_question_plan(db, test, seed))
         
         # Save initial answers if provided (only for questions belonging to this test)
         answers_data = req.answers or {}
@@ -706,6 +719,11 @@ def sync_answer(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cannot sync answers for an attempt that is already completed."
         )
+    if att.status == "paused":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Your test is paused for review. Please wait for your trainer to resume it."
+        )
     if att.status != "in_progress":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -722,7 +740,23 @@ def sync_answer(
 
     qid = payload.questionId
     if qid:
-        _validate_question_belongs_to_attempt(att, qid, db)
+        test_for_plan = exam_engine.get_attempt_test(db, att)
+        plan = exam_engine.ensure_plan(db, att, test_for_plan)
+        exam_engine.advance_expired_sections(att, plan)
+        if plan is not None:
+            if qid not in exam_engine.plan_question_ids(plan):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Question '{qid}' does not belong to this assessment."
+                )
+            if qid not in exam_engine.answerable_question_ids(att, plan):
+                db.commit()
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="This section is closed. Answers can no longer be changed."
+                )
+        else:
+            _validate_question_belongs_to_attempt(att, qid, db)
         ans = db.query(models.Answer).filter(
             models.Answer.attemptId == attempt_id,
             models.Answer.questionId == qid
@@ -746,6 +780,14 @@ def sync_answer(
             # Explicitly allow clearing a previously selected option
             ans.selectedOptionIds = None
             ans.selectedOptionId = None
+        if "textAnswer" in payload.model_fields_set:
+            text = payload.textAnswer
+            if text is not None and len(text) > exam_engine.MAX_TEXT_ANSWER_LENGTH:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Answer is too long (limit {exam_engine.MAX_TEXT_ANSWER_LENGTH} characters)."
+                )
+            ans.subjectiveText = text if (text or "").strip() else None
 
     # Append-only proctoring log preservation & server-derived summary
     if payload.violationLogs is not None or payload.violations is not None or payload.proctoringSummary is not None:
@@ -848,7 +890,7 @@ async def upload_attempt_snapshot(
             detail="Access denied: Only the student actively taking the exam can upload snapshots."
         )
 
-    if att.status != "in_progress":
+    if att.status not in exam_engine.ACTIVE_STATUSES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cannot upload snapshots for completed or submitted attempt: Attempt is not in progress."
@@ -1167,7 +1209,7 @@ def submit_attempt(
     # Atomic status update to prevent race conditions during concurrent submissions
     rows_updated = db.query(models.Attempt).filter(
         models.Attempt.id == attempt_id,
-        models.Attempt.status == "in_progress"
+        models.Attempt.status.in_(exam_engine.ACTIVE_STATUSES)
     ).update(
         {
             models.Attempt.status: new_status,
@@ -1201,9 +1243,18 @@ def submit_attempt(
             _compute_proctoring_summary(merged_logs, new_count, auto_submitted_violation=auto_viol)
         )
 
-    # Resolve linked test and authorized question set
+    # Resolve linked test and authorized question set (this student's own paper when one exists)
     test = att.schedule.test if (att.schedule and att.schedule.test) else None
     allowed_qids = _get_allowed_question_ids_for_test(test.id if test else None, db)
+    plan = exam_engine.ensure_plan(db, att, exam_engine.get_attempt_test(db, att))
+    if plan is not None:
+        allowed_qids = exam_engine.plan_question_ids(plan)
+        if exam_engine.is_sequential(plan):
+            # Only the section still open may be changed at submit time
+            att.status = "in_progress"
+            exam_engine.advance_expired_sections(att, plan)
+            allowed_qids = exam_engine.answerable_question_ids(att, plan)
+            att.status = new_status
 
     # Extract answers from payload (only accept new answers if submitted before deadline + grace)
     submitted_answers = data.answers or data.currentAnswers or {}
@@ -1223,6 +1274,9 @@ def submit_attempt(
                     questionId=qid
                 )
                 db.add(ans)
+            if isinstance(ans_data, dict) and isinstance(ans_data.get("textAnswer"), str):
+                text = ans_data["textAnswer"][:exam_engine.MAX_TEXT_ANSWER_LENGTH]
+                ans.subjectiveText = text if text.strip() else None
             opt = ans_data.get("selectedOption") if isinstance(ans_data, dict) else ans_data
             if opt is not None:
                 ans.selectedOptionIds = json.dumps([opt] if isinstance(opt, str) else opt)
@@ -1234,60 +1288,8 @@ def submit_attempt(
 
     db.commit()
 
-    # Calculate score strictly against authorized test questions (prevents score inflation via injected questionIds)
-    score = 0.0
-    total = 0.0
-    negative_marking = bool(test and isinstance(test.settings, dict) and test.settings.get("negativeMarking"))
-
-    all_answers = db.query(models.Answer).filter(models.Answer.attemptId == attempt_id).all()
-    answers_by_qid = {a.questionId: a for a in all_answers}
-
-    if test and test.test_questions:
-        for tq in test.test_questions:
-            q = db.query(models.Question).filter(models.Question.id == tq.questionId).first()
-            if not q:
-                continue
-            q_marks = float(q.marks or 0.0)
-            total += q_marks
-            ans = answers_by_qid.get(tq.questionId)
-            if ans and ans.selectedOptionIds:
-                try:
-                    is_match = evaluate_answer_correctness(q, ans.selectedOptionIds)
-                    if is_match:
-                        score += q_marks
-                        ans.isCorrect = True
-                    else:
-                        if negative_marking:
-                            score -= round(0.25 * q_marks, 4)
-                        ans.isCorrect = False
-                except Exception:
-                    ans.isCorrect = False
-            elif ans:
-                ans.isCorrect = False
-    else:
-        for ans in all_answers:
-            q = db.query(models.Question).filter(models.Question.id == ans.questionId).first()
-            if q:
-                q_marks = float(q.marks or 0.0)
-                total += q_marks
-                if ans.selectedOptionIds:
-                    try:
-                        is_match = evaluate_answer_correctness(q, ans.selectedOptionIds)
-                        if is_match:
-                            score += q_marks
-                            ans.isCorrect = True
-                        else:
-                            if negative_marking:
-                                score -= round(0.25 * q_marks, 4)
-                            ans.isCorrect = False
-                    except Exception:
-                        ans.isCorrect = False
-                else:
-                    ans.isCorrect = False
-
-    score = max(0.0, score)
-    att.score = round(score, 2)
-    att.percentage = round((score / total) * 100, 1) if total > 0 else 0.0
+    # Server-side grading of this student's own paper (MCQ, fill in the blank, written)
+    exam_engine.grade_attempt(db, att)
 
     db.commit()
     db.refresh(att)
@@ -1342,9 +1344,17 @@ def get_attempt_review(
     else:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
-    # Retrieve mapped test questions
+    # Retrieve this student's own paper first, then fall back to the test's question list
     questions = []
-    if test:
+    plan = att.questionPlan
+    plan_marks = {}
+    if plan:
+        for entry in exam_engine.plan_entries(plan):
+            q = db.query(models.Question).filter(models.Question.id == entry["questionId"]).first()
+            if q:
+                questions.append(q)
+                plan_marks[q.id] = entry.get("marks")
+    if not questions and test:
         test_questions = db.query(models.TestQuestion).filter(
             models.TestQuestion.testId == test.id
         ).order_by(models.TestQuestion.orderIndex).all()
@@ -1369,7 +1379,11 @@ def get_attempt_review(
 
         user_selected = None
         is_correct = None
+        text_answer = None
+        marks_awarded = None
         if ans_record:
+            text_answer = ans_record.subjectiveText
+            marks_awarded = ans_record.marksAwarded
             if ans_record.selectedOptionIds:
                 try:
                     opts = json.loads(ans_record.selectedOptionIds)
@@ -1385,10 +1399,13 @@ def get_attempt_review(
             "question": q.question or q.text,
             "mediaUrl": q.mediaUrl,
             "difficulty": q.difficulty or "Medium",
-            "marks": float(q.marks or 1.0),
+            "marks": float(plan_marks.get(q.id) or q.marks or 1.0),
             "category": q.category,
             "options": q.options or {},
             "userSelectedOption": user_selected,
+            "textAnswer": text_answer,
+            "marksAwarded": marks_awarded,
+            "acceptedAnswers": exam_engine.accepted_answers(q) if (q.type or "").upper() == "FILL_BLANK" else None,
             "isCorrect": is_correct,
             "correctAnswer": q.correctAnswer,
             "explanation": q.explanation

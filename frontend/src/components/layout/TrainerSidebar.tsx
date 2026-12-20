@@ -3,6 +3,7 @@ import { NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { 
   LayoutDashboard, 
+  Link2,
   Database, 
   Upload, 
   FileText, 
@@ -30,6 +31,7 @@ export const TrainerSidebar = () => {
   const mainNav = [
     { label: 'Dashboard',       icon: LayoutDashboard, path: '/trainer/dashboard' },
     { label: 'Tests',           icon: FileText,        path: '/trainer/tests' },
+    { label: 'Exam Day',          icon: Link2,           path: '/trainer/exam-day' },
     { label: 'Schedule Test',   icon: Calendar,        path: '/trainer/tests/schedule' },
     { label: 'Students',        icon: Users,           path: '/trainer/students' },
     { label: 'Results',         icon: BarChart,        path: '/trainer/results' },

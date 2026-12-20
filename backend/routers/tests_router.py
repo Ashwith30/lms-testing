@@ -245,10 +245,20 @@ def update_test(
         new_qids = test["questionIds"] or []
         if current_user.role == "trainer":
             _verify_trainer_question_ids_access(current_user, new_qids, db)
-        # Replace mapping
+        # Replace mapping, keeping each retained question in its section
+        previous = {
+            tq.questionId: tq for tq in db.query(models.TestQuestion).filter(models.TestQuestion.testId == test_id).all()
+        }
         db.query(models.TestQuestion).filter(models.TestQuestion.testId == test_id).delete()
         for i, qid in enumerate(new_qids):
-            db.add(models.TestQuestion(testId=test_id, questionId=qid, orderIndex=i))
+            old_tq = previous.get(qid)
+            db.add(models.TestQuestion(
+                testId=test_id,
+                questionId=qid,
+                orderIndex=i,
+                sectionId=old_tq.sectionId if old_tq else None,
+                marks=old_tq.marks if old_tq else None,
+            ))
 
     db.commit()
     db.refresh(db_test)

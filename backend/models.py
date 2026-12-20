@@ -239,13 +239,15 @@ class Question(Base):
     __tablename__ = "questions"
     id = Column(String(64), primary_key=True, index=True)
     questionBankId = Column(String(64), ForeignKey("question_banks.id"), index=True)
-    type = Column(String(50), default="MCQ") # MCQ, MULTI_SELECT, TRUE_FALSE, SUBJECTIVE
+    type = Column(String(50), default="MCQ") # MCQ, MULTI_SELECT, TRUE_FALSE, FILL_BLANK, SUBJECTIVE
     text = Column(Text, nullable=False)
     mediaUrl = Column(Text, nullable=True)
     difficulty = Column(String(50), nullable=False, index=True)
     marks = Column(Float, default=1.0)
     explanation = Column(Text, nullable=True)
     tags = Column(Text, nullable=True) # JSON array of tags
+    # FILL_BLANK: JSON list of accepted answers. Reserved for SQL/CODING keys later.
+    answerKey_json = Column(Text, nullable=True)
     
     bank = relationship("QuestionBank", back_populates="questions")
     question_options = relationship("QuestionOption", back_populates="question", cascade="all, delete-orphan", order_by="QuestionOption.orderIndex")
@@ -277,6 +279,16 @@ class Question(Base):
                     res[letters[i]] = opt.optionText
         return res
         
+    @property
+    def acceptedAnswers(self):
+        if not self.answerKey_json:
+            return None
+        try:
+            parsed = json.loads(self.answerKey_json)
+            return parsed if isinstance(parsed, list) else [str(parsed)]
+        except Exception:
+            return [self.answerKey_json]
+
     @property
     def correctAnswer(self):
         letters = ["A", "B", "C", "D", "E", "F", "G", "H"]
@@ -329,6 +341,7 @@ class Test(Base):
     institution = relationship("InstitutionProfile", foreign_keys=[institutionId])
     test_questions = relationship("TestQuestion", backref="test", cascade="all, delete-orphan", order_by="TestQuestion.orderIndex")
     schedules = relationship("Schedule", back_populates="test", cascade="all, delete-orphan")
+    sections = relationship("TestSection", cascade="all, delete-orphan", order_by="TestSection.orderIndex")
     
     @property
     def questionIds(self):
@@ -363,12 +376,28 @@ class Test(Base):
         return default_settings
 
 
+class TestSection(Base):
+    """An ordered part of a test. Sections with a duration are taken one after another, each with its own server-enforced timer."""
+    __tablename__ = "test_sections"
+    id = Column(String(64), primary_key=True, index=True)
+    testId = Column(String(64), ForeignKey("tests.id", ondelete="CASCADE"), nullable=False, index=True)
+    title = Column(String(255), nullable=False)
+    instructions = Column(Text, nullable=True)
+    orderIndex = Column(Integer, default=0)
+    durationMinutes = Column(Integer, nullable=True)  # None = untimed section (shares the overall test timer)
+    questionCount = Column(Integer, nullable=True)  # Draw this many questions at random from the section pool; None = all
+    marksPerQuestion = Column(Float, nullable=True)  # Overrides question marks when set
+    negativeMarks = Column(Float, nullable=True)  # Marks deducted per wrong answer; None = use test-level setting
+    shuffleQuestions = Column(Boolean, default=True)
+
+
 class TestQuestion(Base):
     __tablename__ = "test_questions"
     testId = Column(String(64), ForeignKey("tests.id", ondelete="CASCADE"), primary_key=True)
     questionId = Column(String(64), ForeignKey("questions.id", ondelete="CASCADE"), primary_key=True)
     orderIndex = Column(Integer, default=0)
     marks = Column(Float, nullable=True) # Overrides question.marks when set (2NF-01)
+    sectionId = Column(String(64), ForeignKey("test_sections.id", ondelete="SET NULL"), nullable=True, index=True)
 
     __table_args__ = (
         Index("ix_test_questions_questionId", "questionId"),
@@ -468,7 +497,20 @@ class Attempt(Base):
     proctoringSummary_json = Column(Text, nullable=True)
     ipAddress = Column(String(100), nullable=True)
     deviceInfo = Column(Text, nullable=True)
-    
+    # --- Exam engine (phase 1) ---
+    questionPlan_json = Column(Text, nullable=True)  # Per-student drawn & shuffled paper, frozen at start
+    currentSectionIndex = Column(Integer, default=0)
+    sectionStartedAt = Column(String(64), nullable=True)
+    strikes = Column(Integer, default=0)  # Server-counted proctoring strikes
+    lastStrikeAt = Column(String(64), nullable=True)
+    pausedAt = Column(String(64), nullable=True)
+    pausedSeconds = Column(Integer, default=0)  # Time credited back after a trainer resumes a paused attempt
+    flagged = Column(Boolean, default=False, index=True)
+    flagReason = Column(Text, nullable=True)
+    reviewStatus = Column(String(50), nullable=True)  # pending, cleared, cancelled, zeroed
+    reloadCount = Column(Integer, default=0)
+    gradingStatus = Column(String(50), nullable=True)  # complete, pending_manual
+
     schedule = relationship("Schedule", back_populates="attempts")
     student = relationship("User", foreign_keys=[studentId])
     test = relationship("Test", foreign_keys=[testId])
@@ -476,9 +518,22 @@ class Attempt(Base):
     proctoring_logs = relationship("ProctoringLog", back_populates="attempt", cascade="all, delete-orphan")
 
     @property
+    def questionPlan(self):
+        if self.questionPlan_json:
+            try:
+                return json.loads(self.questionPlan_json)
+            except Exception:
+                return None
+        return None
+
+    @property
     def expiresAt(self):
         duration = 60
-        if self.schedule and self.schedule.durationMinutes:
+        plan = self.questionPlan
+        plan_sections = (plan or {}).get("sections") or []
+        if plan_sections and all(sec.get("durationMinutes") for sec in plan_sections):
+            duration = sum(int(sec["durationMinutes"]) for sec in plan_sections)
+        elif self.schedule and self.schedule.durationMinutes:
             duration = self.schedule.durationMinutes
         elif self.schedule and self.schedule.test and self.schedule.test.settings:
             duration = self.schedule.test.settings.get("duration", 60)
@@ -488,7 +543,7 @@ class Attempt(Base):
             start = parse_utc_iso(self.startedAt)
             if not start:
                 return None
-            exp = start + datetime.timedelta(minutes=duration)
+            exp = start + datetime.timedelta(minutes=duration, seconds=int(self.pausedSeconds or 0))
             if self.schedule and self.schedule.endTime:
                 sched_end = parse_utc_iso(self.schedule.endTime)
                 if sched_end and sched_end < exp:
@@ -512,13 +567,16 @@ class Attempt(Base):
                             selected_opt = parsed
                     except Exception:
                         selected_opt = ans.selectedOptionIds
+                has_text = bool((ans.subjectiveText or "").strip())
                 item = {
                     "questionId": ans.questionId,
                     "selectedOption": selected_opt,
-                    "status": "answered" if selected_opt else "not_visited"
+                    "textAnswer": ans.subjectiveText,
+                    "status": "answered" if (selected_opt or has_text) else "not_visited"
                 }
                 if self.status in ("submitted", "auto_submitted"):
                     item["isCorrect"] = ans.isCorrect
+                    item["marksAwarded"] = ans.marksAwarded
                 result[ans.questionId] = item
         return result
 
@@ -589,6 +647,7 @@ class Answer(Base):
     subjectiveText = Column(Text, nullable=True)
     timeTakenSeconds = Column(Integer, nullable=True)
     isCorrect = Column(Boolean, nullable=True)
+    marksAwarded = Column(Float, nullable=True)  # Set by auto-grading, or by a trainer for written answers
 
     attempt = relationship("Attempt", back_populates="answers_records")
     question = relationship("Question")
@@ -730,3 +789,16 @@ class RateLimitEvent(Base):
     __table_args__ = (
         Index("ix_rate_limit_events_scope_key_ts", "scope", "key", "timestamp"),
     )
+
+
+class ExamLink(Base):
+    """A shareable open link for one exam sitting: students on the roster enter with their roll number."""
+    __tablename__ = "exam_links"
+    code = Column(String(32), primary_key=True, index=True)
+    scheduleId = Column(String(64), ForeignKey("schedules.id", ondelete="CASCADE"), nullable=False, index=True)
+    testId = Column(String(64), ForeignKey("tests.id", ondelete="CASCADE"), nullable=False, index=True)
+    title = Column(String(255), nullable=False)
+    batchLabel = Column(String(255), nullable=True)
+    isOpen = Column(Boolean, default=False)
+    createdBy = Column(String(64), ForeignKey("users.id"), nullable=True, index=True)
+    createdAt = Column(String(64), default=get_utc_now)

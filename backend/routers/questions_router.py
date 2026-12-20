@@ -5,6 +5,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from typing import List, Optional, Any, Union
 import models
+import exam_engine
 import schemas
 from database import get_db
 from auth import (
@@ -243,7 +244,7 @@ def get_exam_attempt_questions(
             in_prog = db.query(models.Attempt).filter(
                 models.Attempt.studentId == current_user.id,
                 models.Attempt.scheduleId == s.id,
-                models.Attempt.status == "in_progress"
+                models.Attempt.status.in_(exam_engine.ACTIVE_STATUSES)
             ).first()
 
             # Check attempt limit (include completed & violation-terminated attempts)
@@ -283,6 +284,22 @@ def get_exam_attempt_questions(
                 raise HTTPException(status_code=403, detail="Scheduled test session has expired.")
             else:
                 raise HTTPException(status_code=403, detail="Maximum allowed attempts reached for this test.")
+
+    if current_user.role == "student":
+        # Students only ever see their own drawn paper, never the full question pool
+        att = db.query(models.Attempt).filter(
+            models.Attempt.studentId == current_user.id,
+            models.Attempt.scheduleId == active_sched.id,
+            models.Attempt.status.in_(exam_engine.ACTIVE_STATUSES)
+        ).first()
+        if att:
+            plan = exam_engine.ensure_plan(db, att, test)
+            db.commit()
+        else:
+            # Not started yet: show the same paper this student will get, never the whole pool
+            seed = exam_engine.paper_seed(db, current_user.id, active_sched.id, current_user.id)
+            plan = exam_engine.build_question_plan(db, test, seed)
+        return exam_engine.render_paper_questions(db, plan)
 
     test_questions = db.query(models.TestQuestion).filter(
         models.TestQuestion.testId == test_id
@@ -333,10 +350,31 @@ def _create_single_question(db: Session, q_data: dict, default_bank_id: Optional
     elif isinstance(tags, list):
         tags = json.dumps(tags)
 
+    q_type = str(q_data.get("type") or "MCQ").strip().upper().replace(" ", "_")
+    if q_type in ("FILL_IN_THE_BLANK", "FILL_IN_BLANK", "BLANK"):
+        q_type = "FILL_BLANK"
+    if q_type in ("WRITTEN", "DESCRIPTIVE", "ESSAY"):
+        q_type = "SUBJECTIVE"
+
+    # FILL_BLANK accepted answers: list, or one string with answers separated by "|"
+    answer_key = None
+    accepted = q_data.get("acceptedAnswers")
+    if q_type == "FILL_BLANK":
+        if accepted is None:
+            accepted = q_data.get("correctAnswer")
+        if isinstance(accepted, str):
+            accepted = [a.strip() for a in accepted.split("|") if a.strip()]
+        if isinstance(accepted, list):
+            accepted = [str(a).strip() for a in accepted if str(a).strip()]
+        if not accepted:
+            raise HTTPException(status_code=400, detail="Fill-in-the-blank questions need at least one accepted answer.")
+        answer_key = json.dumps(accepted)
+
     db_q = models.Question(
         id=q_id,
         questionBankId=target_bank_id,
-        type=q_data.get("type", "MCQ"),
+        type=q_type,
+        answerKey_json=answer_key,
         text=text,
         mediaUrl=q_data.get("mediaUrl"),
         difficulty=q_data.get("difficulty", "Medium"),
@@ -349,6 +387,8 @@ def _create_single_question(db: Session, q_data: dict, default_bank_id: Optional
     # Process options: support dict {"A": "text", "B": "text"} or list [{"optionText": "text", "isCorrect": bool}]
     raw_options = q_data.get("options")
     correct_ans = q_data.get("correctAnswer") # e.g. "B" or option index
+    if q_type in ("FILL_BLANK", "SUBJECTIVE"):
+        raw_options = None  # text answers have no options
 
     if isinstance(raw_options, dict):
         letters = ["A", "B", "C", "D", "E", "F", "G", "H"]

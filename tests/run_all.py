@@ -25,6 +25,7 @@ SUITES = [
     ("SEC-002 Password Encryption & Migration", "test_sec_002_passwords.py"),
     ("MULTI-TENANCY Multi-College Data Isolation", "test_multi_tenancy_isolation.py"),
     ("BATCH-NOTIFICATIONS Targeted Dispatch & Filtering", "test_batch_notifications.py"),
+    ("EXAM-ENGINE Sections, Random Papers, Strikes & Grading", "test_exam_engine.py"),
 ]
 
 def main():

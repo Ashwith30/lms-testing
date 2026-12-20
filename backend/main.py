@@ -1,6 +1,9 @@
+import asyncio
+import logging
 import os
 import secrets
 import sys
+from contextlib import asynccontextmanager
 from typing import Optional
 from fastapi import FastAPI, Depends, Header, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,13 +23,55 @@ from routers import (
     attempts_router,
     analytics_router,
     materials_router,
-    notifications_router
+    notifications_router,
+    exam_router,
+    exam_day_router
 )
+import exam_engine
+from database import SessionLocal
 
-# Ensure models are created
+# Ensure models are created, and add columns introduced after a database was first made
 models.Base.metadata.create_all(bind=engine)
+from schema_sync import ensure_exam_engine_columns
+ensure_exam_engine_columns(engine)
 
-app = FastAPI(title="LMS API", version="2.0.0")
+logger = logging.getLogger("lms.sweeper")
+SWEEP_INTERVAL_SECONDS = int(os.getenv("ATTEMPT_SWEEP_INTERVAL_SECONDS", "60"))
+
+
+def _sweep_once() -> int:
+    db = SessionLocal()
+    try:
+        return exam_engine.sweep_expired_attempts(db)
+    finally:
+        db.close()
+
+
+async def _deadline_sweeper():
+    """Auto-submit attempts whose time ran out while the student's browser was closed or offline."""
+    while True:
+        await asyncio.sleep(SWEEP_INTERVAL_SECONDS)
+        try:
+            closed = await asyncio.to_thread(_sweep_once)
+            if closed:
+                logger.info("Auto-submitted %s expired attempt(s)", closed)
+        except Exception:
+            logger.exception("Deadline sweeper run failed")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    task = None
+    if os.getenv("DISABLE_ATTEMPT_SWEEPER", "").strip().lower() not in ("1", "true", "yes"):
+        task = asyncio.create_task(_deadline_sweeper())
+    try:
+        yield
+    finally:
+        if task:
+            task.cancel()
+
+
+app = FastAPI(title="LMS API", version="2.0.0", lifespan=lifespan)
 @app.get("/debug-check")
 def debug_check():
     if os.getenv("ENVIRONMENT", "").strip().lower() == "production" or os.getenv("RENDER", "").strip().lower() == "true":
@@ -91,6 +136,8 @@ app.include_router(attempts_router.router)
 app.include_router(analytics_router.router)
 app.include_router(materials_router.router)
 app.include_router(notifications_router.router)
+app.include_router(exam_router.router)
+app.include_router(exam_day_router.router)
 
 @app.get("/health")
 @app.get("/api/health")

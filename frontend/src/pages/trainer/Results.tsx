@@ -1,14 +1,46 @@
 import React, { useEffect, useState } from 'react';
-import { Download, Search, TrendingUp, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { Download, Search, TrendingUp, ShieldAlert, ShieldCheck, PauseCircle } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { resultService, StudentResult } from '../../services/resultService';
 import { ProctoringAuditModal } from '../../components/common/ProctoringAuditModal';
+import { WrittenAnswersModal } from '../../components/trainer/WrittenAnswersModal';
+import { testService } from '../../services/testService';
+import { useToast } from '../../context/ToastContext';
 
 export const Results = () => {
   const [results, setResults] = useState<StudentResult[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedAuditResult, setSelectedAuditResult] = useState<StudentResult | null>(null);
+  const [markingResult, setMarkingResult] = useState<StudentResult | null>(null);
+  const [pausedAttempts, setPausedAttempts] = useState<StudentResult[]>([]);
+  const [resumingId, setResumingId] = useState<string | null>(null);
+  const { toast } = useToast();
+
+  // Tests paused at the strike limit wait here for a trainer decision
+  const loadPaused = async () => {
+    const data = await resultService.getTrainerResults(['paused']);
+    setPausedAttempts(data);
+  };
+
+  useEffect(() => {
+    loadPaused();
+    const timer = window.setInterval(loadPaused, 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const handleResume = async (attempt: StudentResult, clearFlag: boolean) => {
+    setResumingId(attempt.id);
+    try {
+      await testService.resumeAttempt(attempt.id, clearFlag);
+      toast(`${attempt.student.name} can continue the test.`, 'success');
+      setPausedAttempts((prev) => prev.filter((p) => p.id !== attempt.id));
+    } catch (e: any) {
+      toast(e?.response?.data?.detail || 'Could not resume the test', 'error');
+    } finally {
+      setResumingId(null);
+    }
+  };
 
   useEffect(() => {
     const fetchResults = async () => {
@@ -44,6 +76,37 @@ export const Results = () => {
           Export Data
         </Button>
       </div>
+
+      {pausedAttempts.length > 0 && (
+        <Card className="border-amber-300">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-amber-700">
+              <PauseCircle className="h-5 w-5" /> Paused tests waiting for you ({pausedAttempts.length})
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {pausedAttempts.map((p) => {
+              const lastLogs = (p.violationLogs || []).slice(-3);
+              return (
+                <div key={p.id} className="flex flex-col md:flex-row md:items-center justify-between gap-3 border border-amber-100 bg-amber-50 rounded-lg p-3">
+                  <div>
+                    <p className="font-medium text-slate-900">{p.student.name} <span className="text-xs text-slate-500">{p.student.studentId}</span></p>
+                    <p className="text-sm text-slate-600">{p.test.title} · {p.strikes ?? p.violations} strikes</p>
+                    <p className="text-xs text-slate-500">
+                      {lastLogs.map((l) => `${l.type.replace(/_/g, ' ').toLowerCase()} at ${new Date(l.timestamp).toLocaleTimeString()}`).join(' · ')}
+                    </p>
+                  </div>
+                  <div className="flex gap-2 shrink-0">
+                    <Button size="sm" variant="outline" onClick={() => setSelectedAuditResult(p)}>Evidence</Button>
+                    <Button size="sm" variant="outline" isLoading={resumingId === p.id} onClick={() => handleResume(p, false)}>Resume, keep flag</Button>
+                    <Button size="sm" isLoading={resumingId === p.id} onClick={() => handleResume(p, true)}>Resume and clear</Button>
+                  </div>
+                </div>
+              );
+            })}
+          </CardContent>
+        </Card>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-6">
         <Card>
@@ -142,6 +205,15 @@ export const Results = () => {
                         ) : (
                           <span className="text-green-600 font-medium">Submitted</span>
                         )}
+                        {result.gradingStatus === 'pending_manual' && (
+                          <button
+                            onClick={() => setMarkingResult(result)}
+                            className="block mx-auto mt-1 text-[11px] font-semibold text-blue-600 hover:underline"
+                          >
+                            Needs marking
+                          </button>
+                        )}
+                        {result.flagged && <span className="block mt-1 text-[11px] font-semibold text-rose-600">Flagged</span>}
                       </td>
                       <td className="px-6 py-4 text-right">
                         <Button
@@ -234,6 +306,15 @@ export const Results = () => {
           proctoringSummary={selectedAuditResult.proctoringSummary}
           score={selectedAuditResult.score}
           percentage={selectedAuditResult.percentage}
+        />
+      )}
+      {markingResult && (
+        <WrittenAnswersModal
+          attemptId={markingResult.id}
+          studentName={markingResult.student.name}
+          testTitle={markingResult.test.title}
+          onClose={() => setMarkingResult(null)}
+          onGraded={(r) => setResults((prev) => prev.map((x) => (x.id === markingResult.id ? { ...x, score: r.score, percentage: r.percentage, gradingStatus: r.gradingStatus } : x)))}
         />
       )}
     </div>

@@ -7,7 +7,7 @@ export interface StudentResult extends Attempt {
 }
 
 export const resultService = {
-  getTrainerResults: async (): Promise<StudentResult[]> => {
+  getTrainerResults: async (statuses: string[] = ['submitted', 'auto_submitted']): Promise<StudentResult[]> => {
     try {
       const [attemptsRes, usersRes, testsRes] = await Promise.all([
         api.get('/attempts'),
@@ -16,7 +16,7 @@ export const resultService = {
       ]);
 
       const attempts: Attempt[] = (attemptsRes.data || []).filter(
-        (a: Attempt) => a.status === 'submitted' || a.status === 'auto_submitted'
+        (a: Attempt) => statuses.includes(a.status)
       );
       const users: User[] = usersRes.data || [];
       const tests: Test[] = testsRes.data || [];

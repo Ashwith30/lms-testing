@@ -1,0 +1,489 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import * as XLSX from 'xlsx';
+import { Copy, Download, ExternalLink, Link2, Lock, RefreshCw, Unlock, Users } from 'lucide-react';
+import { Card, CardContent } from '../../components/ui/Card';
+import { Button } from '../../components/ui/Button';
+import { Input } from '../../components/ui/Input';
+import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../context/ToastContext';
+import {
+  examDayService,
+  parseRosterText,
+  ExamBank,
+  ExamLinkDetail,
+  ExamLinkSummary,
+  RosterEntry,
+} from '../../services/examDayService';
+import { testService } from '../../services/testService';
+
+const errorText = (e: unknown, fallback: string) =>
+  (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail || fallback;
+
+const examUrl = (code: string) => `${window.location.origin}/exam/${code}`;
+
+/** Read roster rows from an Excel/CSV file: a "Roll" column and an optional "Name" column. */
+const readRosterFile = async (file: File): Promise<RosterEntry[]> => {
+  const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+  const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[wb.SheetNames[0]], { header: 1, blankrows: false });
+  if (!rows.length) return [];
+  const header = (rows[0] || []).map((h) => String(h ?? '').toLowerCase());
+  let rollCol = header.findIndex((h) => h.includes('roll') || h.includes('hall') || h.includes('reg') || h.includes('htno') || h.includes('id'));
+  let nameCol = header.findIndex((h) => h.includes('name'));
+  let start = 1;
+  if (rollCol === -1) {
+    rollCol = 0;
+    nameCol = rows[0].length > 1 ? 1 : -1;
+    start = 0;
+  }
+  const out: RosterEntry[] = [];
+  for (const r of rows.slice(start)) {
+    const roll = String(r[rollCol] ?? '').trim();
+    if (!roll) continue;
+    out.push({ rollNo: roll, name: nameCol >= 0 ? String(r[nameCol] ?? '').trim() || undefined : undefined });
+  }
+  return out;
+};
+
+const STATUS_LABEL: Record<string, { text: string; cls: string }> = {
+  not_started: { text: 'Not started', cls: 'bg-slate-100 text-slate-600' },
+  in_progress: { text: 'Writing', cls: 'bg-blue-100 text-blue-700' },
+  paused: { text: 'Paused', cls: 'bg-amber-100 text-amber-800' },
+  submitted: { text: 'Submitted', cls: 'bg-green-100 text-green-700' },
+};
+
+// ---------------------------------------------------------------------------
+// Live view of one exam link
+// ---------------------------------------------------------------------------
+
+const ExamLinkView: React.FC<{ code: string; onBack: () => void }> = ({ code, onBack }) => {
+  const { toast } = useToast();
+  const [detail, setDetail] = useState<ExamLinkDetail | null>(null);
+  const [extraRoster, setExtraRoster] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [filter, setFilter] = useState<'all' | 'not_started' | 'in_progress' | 'paused' | 'submitted' | 'flagged'>('all');
+
+  const load = useCallback(async () => {
+    try {
+      setDetail(await examDayService.getLink(code));
+    } catch (e) {
+      toast(errorText(e, 'Could not load this exam.'), 'error');
+    }
+  }, [code, toast]);
+
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 10000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  if (!detail) return <p className="text-slate-500">Loading…</p>;
+
+  const url = examUrl(detail.code);
+  const message = `${detail.title}${detail.batchLabel ? ` (${detail.batchLabel})` : ''}\nOpen this link on the lab computer, enter your roll number and start the test:\n${url}`;
+
+  const toggleOpen = async () => {
+    setBusy(true);
+    try {
+      await examDayService.setOpen(detail.code, !detail.isOpen);
+      await load();
+      toast(detail.isOpen ? 'Test closed. New students cannot enter.' : 'Test is open. Students can enter now.', 'success');
+    } catch (e) {
+      toast(errorText(e, 'Could not change the test status.'), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const addRoster = async () => {
+    const entries = parseRosterText(extraRoster);
+    if (!entries.length) return;
+    setBusy(true);
+    try {
+      const r = await examDayService.addRoster(detail.code, entries);
+      toast(`Added ${r.added} student(s). ${r.alreadyOnRoster ? `${r.alreadyOnRoster} were already on the list.` : ''}`, 'success');
+      setExtraRoster('');
+      await load();
+    } catch (e) {
+      toast(errorText(e, 'Could not add students.'), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resume = async (attemptId: string) => {
+    try {
+      await testService.resumeAttempt(attemptId, false);
+      toast('Student can continue now.', 'success');
+      await load();
+    } catch (e) {
+      toast(errorText(e, 'Could not resume this attempt.'), 'error');
+    }
+  };
+
+  const rows = detail.students.filter((s) =>
+    filter === 'all' ? true : filter === 'flagged' ? s.flagged : s.status === filter,
+  );
+  const c = detail.counts;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <button className="text-sm text-blue-600 hover:underline" onClick={onBack}>← All exams</button>
+          <h1 className="text-2xl font-bold text-slate-900 mt-1">{detail.title}</h1>
+          <p className="text-slate-500">
+            {detail.batchLabel ? `${detail.batchLabel} · ` : ''}{detail.questionsPerStudent} questions per student · {detail.totalMarks} marks · {detail.durationMinutes} minutes
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <Button variant={detail.isOpen ? 'danger' : 'primary'} onClick={toggleOpen} disabled={busy}>
+            {detail.isOpen ? <><Lock className="mr-2 h-4 w-4" />Close test</> : <><Unlock className="mr-2 h-4 w-4" />Open test now</>}
+          </Button>
+          <Button variant="outline" onClick={() => examDayService.downloadResults(detail.code, `${detail.title}-results.csv`)}>
+            <Download className="mr-2 h-4 w-4" />Results (CSV)
+          </Button>
+        </div>
+      </div>
+
+      <Card>
+        <CardContent className="p-5 space-y-3">
+          <div className="flex items-center gap-2">
+            <span className={`text-xs font-semibold px-2 py-1 rounded ${detail.isOpen ? 'bg-green-100 text-green-700' : 'bg-slate-200 text-slate-700'}`}>
+              {detail.isOpen ? 'OPEN: students can enter' : 'CLOSED: students see "wait for invigilator"'}
+            </span>
+          </div>
+          <p className="text-sm font-medium text-slate-700">Link for students</p>
+          <div className="flex flex-wrap gap-2 items-center">
+            <code className="flex-1 min-w-[260px] bg-slate-100 rounded px-3 py-2 text-sm break-all">{url}</code>
+            <Button variant="outline" onClick={() => { navigator.clipboard.writeText(url); toast('Link copied', 'success'); }}>
+              <Copy className="mr-2 h-4 w-4" />Copy link
+            </Button>
+            <Button variant="outline" onClick={() => window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank', 'noopener')}>
+              <ExternalLink className="mr-2 h-4 w-4" />Share on WhatsApp
+            </Button>
+          </div>
+          <p className="text-xs text-slate-500">Exam code: <b>{detail.code}</b>. Students can also open {window.location.origin}/exam and type this code.</p>
+        </CardContent>
+      </Card>
+
+      <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+        {[
+          ['all', 'On roster', c.rostered],
+          ['not_started', 'Not started', c.notStarted],
+          ['in_progress', 'Writing', c.inProgress],
+          ['paused', 'Paused', c.paused],
+          ['submitted', 'Submitted', c.submitted],
+          ['flagged', 'Flagged', c.flagged],
+        ].map(([key, label, n]) => (
+          <button
+            key={key as string}
+            onClick={() => setFilter(key as typeof filter)}
+            className={`rounded-lg border p-3 text-left ${filter === key ? 'border-blue-500 bg-blue-50' : 'border-slate-200 bg-white'}`}
+          >
+            <p className="text-xs text-slate-500">{label}</p>
+            <p className="text-2xl font-bold text-slate-900">{n as number}</p>
+          </button>
+        ))}
+      </div>
+
+      <Card>
+        <CardContent className="p-0 overflow-x-auto">
+          <div className="flex items-center justify-between px-4 py-3 border-b">
+            <p className="font-medium text-slate-800">Students ({rows.length})</p>
+            <button className="text-sm text-slate-500 flex items-center gap-1" onClick={load}><RefreshCw className="h-3 w-3" />Updates every 10 s</button>
+          </div>
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50 text-slate-500 text-left">
+              <tr>
+                <th className="px-4 py-2">Roll No</th>
+                <th className="px-4 py-2">Name</th>
+                <th className="px-4 py-2">Status</th>
+                <th className="px-4 py-2">Strikes</th>
+                <th className="px-4 py-2">Score</th>
+                <th className="px-4 py-2"></th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((s) => (
+                <tr key={s.studentId} className="border-t">
+                  <td className="px-4 py-2 font-mono">{s.rollNo}</td>
+                  <td className="px-4 py-2">{s.name}</td>
+                  <td className="px-4 py-2">
+                    <span className={`text-xs px-2 py-1 rounded ${STATUS_LABEL[s.status]?.cls}`}>{STATUS_LABEL[s.status]?.text}</span>
+                    {s.flagged && <span className="ml-2 text-xs px-2 py-1 rounded bg-red-100 text-red-700" title={s.flagReason || ''}>Flagged</span>}
+                  </td>
+                  <td className="px-4 py-2">{s.strikes}</td>
+                  <td className="px-4 py-2">{s.score === null ? '–' : `${s.score} / ${detail.totalMarks}`}</td>
+                  <td className="px-4 py-2 text-right">
+                    {s.status === 'paused' && s.attemptId && (
+                      <Button size="sm" onClick={() => resume(s.attemptId!)}>Let continue</Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {!rows.length && (
+                <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">No students here.</td></tr>
+              )}
+            </tbody>
+          </table>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent className="p-5 space-y-3">
+          <p className="font-medium text-slate-800">Add more students (late arrivals)</p>
+          <textarea
+            className="w-full h-24 rounded-lg border border-slate-300 p-3 text-sm font-mono"
+            placeholder={'22AVN045, Priya Sharma\n22AVN046, Rahul'}
+            value={extraRoster}
+            onChange={(e) => setExtraRoster(e.target.value)}
+          />
+          <Button onClick={addRoster} disabled={busy || !extraRoster.trim()}>Add to roster</Button>
+        </CardContent>
+      </Card>
+    </div>
+  );
+};
+
+// ---------------------------------------------------------------------------
+// Create flow: pick batch → setup + roster → link
+// ---------------------------------------------------------------------------
+
+export const ExamDay: React.FC = () => {
+  const { user } = useAuth();
+  const { toast } = useToast();
+  const navigate = useNavigate();
+  const { code } = useParams<{ code?: string }>();
+  const base = user?.role === 'institution' ? '/institution' : user?.role === 'admin' ? '/admin' : '/trainer';
+
+  const [banks, setBanks] = useState<ExamBank[]>([]);
+  const [links, setLinks] = useState<ExamLinkSummary[]>([]);
+  const [step, setStep] = useState<1 | 2>(1);
+  const [bank, setBank] = useState<ExamBank | null>(null);
+  const [title, setTitle] = useState('');
+  const [batchLabel, setBatchLabel] = useState('');
+  const [duration, setDuration] = useState(60);
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  const [negative, setNegative] = useState(0);
+  const [rosterText, setRosterText] = useState('');
+  const [openNow, setOpenNow] = useState(false);
+  const [showResult, setShowResult] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (code) return;
+    examDayService.getBanks().then(setBanks).catch((e) => toast(errorText(e, 'Could not load question banks.'), 'error'));
+    examDayService.listLinks().then(setLinks).catch(() => undefined);
+  }, [code, toast]);
+
+  const roster = useMemo(() => parseRosterText(rosterText), [rosterText]);
+  const perStudent = Object.values(counts).reduce((a, b) => a + (b || 0), 0);
+
+  const chooseBank = (b: ExamBank) => {
+    setBank(b);
+    const label = /batch\s*\d+/i.exec(b.name)?.[0] || b.name;
+    setBatchLabel(label.replace(/^batch/i, 'Batch'));
+    setTitle(`AVN Placement Test - ${label.replace(/^batch/i, 'Batch')}`);
+    // Default: half of each section (one full paper's worth), at least 1
+    const def: Record<string, number> = {};
+    b.categories.forEach((c) => { def[c.category] = Math.max(1, Math.round(c.count / 2)); });
+    setCounts(def);
+    setStep(2);
+  };
+
+  const onRosterFile = async (file?: File) => {
+    if (!file) return;
+    try {
+      const entries = await readRosterFile(file);
+      if (!entries.length) {
+        toast('No roll numbers found in that file.', 'error');
+        return;
+      }
+      setRosterText(entries.map((e) => (e.name ? `${e.rollNo}, ${e.name}` : e.rollNo)).join('\n'));
+      toast(`Loaded ${entries.length} students from ${file.name}`, 'success');
+    } catch {
+      toast('Could not read that file. Use .xlsx or .csv with a Roll No column.', 'error');
+    }
+  };
+
+  const create = async () => {
+    if (!bank) return;
+    if (!roster.length) {
+      toast('Add the attendance roster first (one roll number per line).', 'error');
+      return;
+    }
+    if (perStudent < 1) {
+      toast('Choose at least one question per student.', 'error');
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await examDayService.createLink({
+        bankIds: [bank.id],
+        title: title.trim() || 'Exam',
+        batchLabel: batchLabel.trim() || undefined,
+        durationMinutes: duration,
+        sections: Object.entries(counts).map(([category, count]) => ({ category, count: count || 0 })),
+        negativeMarks: negative,
+        roster,
+        openNow,
+        showResultToStudent: showResult,
+      });
+      toast(`Exam created with ${res.roster.total} students.`, 'success');
+      navigate(`${base}/exam-day/${res.code}`);
+    } catch (e) {
+      toast(errorText(e, 'Could not create the exam.'), 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (code) {
+    return (
+      <div className="max-w-6xl mx-auto">
+        <ExamLinkView code={code} onBack={() => navigate(`${base}/exam-day`)} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="max-w-5xl mx-auto space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900">Exam Day</h1>
+        <p className="text-slate-500">Pick the batch, add the students who are present, and share the link.</p>
+      </div>
+
+      <div className="flex gap-2 text-sm">
+        <span className={`px-3 py-1 rounded-full ${step === 1 ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-700'}`}>1. Batch</span>
+        <span className={`px-3 py-1 rounded-full ${step === 2 ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-700'}`}>2. Students & settings</span>
+        <span className="px-3 py-1 rounded-full bg-slate-200 text-slate-700">3. Link</span>
+      </div>
+
+      {step === 1 && (
+        <>
+          <div className="grid md:grid-cols-2 gap-4">
+            {banks.map((b) => (
+              <Card key={b.id} className="hover:border-blue-400 cursor-pointer" onClick={() => chooseBank(b)}>
+                <CardContent className="p-5 space-y-2">
+                  <p className="font-semibold text-slate-900">{b.name}</p>
+                  {b.description && <p className="text-sm text-slate-500">{b.description}</p>}
+                  <p className="text-sm text-slate-600">
+                    {b.questionCount} questions: {b.categories.map((c) => `${c.category} ${c.count}`).join(' · ')}
+                  </p>
+                  <Button size="sm" className="mt-2">Select & continue</Button>
+                </CardContent>
+              </Card>
+            ))}
+            {!banks.length && (
+              <p className="text-slate-500">No question banks available yet. Add one under Question Banks first.</p>
+            )}
+          </div>
+
+          {links.length > 0 && (
+            <Card>
+              <CardContent className="p-5">
+                <p className="font-medium text-slate-800 mb-3">Exams already created</p>
+                <div className="divide-y">
+                  {links.map((l) => (
+                    <button key={l.code} className="w-full flex items-center justify-between py-3 text-left hover:bg-slate-50 px-2 rounded" onClick={() => navigate(`${base}/exam-day/${l.code}`)}>
+                      <span>
+                        <span className="font-medium text-slate-900">{l.title}</span>
+                        <span className="text-sm text-slate-500 ml-2">code {l.code} · {l.rosterCount} students</span>
+                      </span>
+                      <span className={`text-xs px-2 py-1 rounded ${l.isOpen ? 'bg-green-100 text-green-700' : 'bg-slate-100 text-slate-600'}`}>{l.isOpen ? 'Open' : 'Closed'}</span>
+                    </button>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+        </>
+      )}
+
+      {step === 2 && bank && (
+        <Card>
+          <CardContent className="p-6 space-y-6">
+            <button className="text-sm text-blue-600 hover:underline" onClick={() => setStep(1)}>← Change batch</button>
+            <p className="text-sm text-slate-600">Question bank: <b>{bank.name}</b></p>
+
+            <div className="grid md:grid-cols-2 gap-4">
+              <div>
+                <label className="text-sm font-medium text-slate-700">Test name</label>
+                <Input value={title} onChange={(e) => setTitle(e.target.value)} />
+              </div>
+              <div>
+                <label className="text-sm font-medium text-slate-700">Batch label</label>
+                <Input value={batchLabel} onChange={(e) => setBatchLabel(e.target.value)} />
+              </div>
+              <div>
+                <label className="text-sm font-medium text-slate-700">Time (minutes)</label>
+                <Input type="number" min={5} value={duration} onChange={(e) => setDuration(Number(e.target.value) || 0)} />
+              </div>
+              <div>
+                <label className="text-sm font-medium text-slate-700">Negative marks per wrong answer</label>
+                <Input type="number" min={0} step={0.25} value={negative} onChange={(e) => setNegative(Number(e.target.value) || 0)} />
+              </div>
+            </div>
+
+            <div>
+              <p className="text-sm font-medium text-slate-700 mb-2">Questions each student gets (picked at random, so neighbours get different papers)</p>
+              <div className="grid md:grid-cols-3 gap-3">
+                {bank.categories.map((c) => (
+                  <div key={c.category} className="rounded-lg border p-3">
+                    <p className="text-sm text-slate-700">{c.category}</p>
+                    <div className="flex items-center gap-2 mt-1">
+                      <Input
+                        type="number"
+                        min={0}
+                        max={c.count}
+                        value={counts[c.category] ?? 0}
+                        onChange={(e) => setCounts((p) => ({ ...p, [c.category]: Math.min(c.count, Math.max(0, Number(e.target.value) || 0)) }))}
+                      />
+                      <span className="text-sm text-slate-500 whitespace-nowrap">of {c.count}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <p className="text-sm text-slate-600 mt-2">Total per student: <b>{perStudent}</b> questions, 1 mark each.</p>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between">
+                <p className="text-sm font-medium text-slate-700 flex items-center gap-2"><Users className="h-4 w-4" />Students present (roster)</p>
+                <label className="text-sm text-blue-600 cursor-pointer hover:underline">
+                  Upload Excel/CSV
+                  <input type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={(e) => onRosterFile(e.target.files?.[0])} />
+                </label>
+              </div>
+              <textarea
+                className="w-full h-48 mt-2 rounded-lg border border-slate-300 p-3 text-sm font-mono"
+                placeholder={'One student per line: roll number, name\n22AVN001, Ravi Kumar\n22AVN002, Sita Devi'}
+                value={rosterText}
+                onChange={(e) => setRosterText(e.target.value)}
+              />
+              <p className="text-sm text-slate-600">{roster.length} students. Only these roll numbers can open the test. You can add late arrivals afterwards.</p>
+            </div>
+
+            <div className="space-y-2">
+              <label className="flex items-center gap-2 text-sm text-slate-700">
+                <input type="checkbox" checked={openNow} onChange={(e) => setOpenNow(e.target.checked)} />
+                Open the test immediately (otherwise press "Open test now" when students are seated)
+              </label>
+              <label className="flex items-center gap-2 text-sm text-slate-700">
+                <input type="checkbox" checked={showResult} onChange={(e) => setShowResult(e.target.checked)} />
+                Show students their score after they submit
+              </label>
+            </div>
+
+            <div className="flex justify-end">
+              <Button onClick={create} disabled={saving}>
+                <Link2 className="mr-2 h-4 w-4" />{saving ? 'Creating…' : 'Create exam & get link'}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+};

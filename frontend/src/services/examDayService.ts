@@ -1,0 +1,110 @@
+import { api } from './api';
+
+export interface ExamBank {
+  id: string;
+  name: string;
+  description?: string;
+  questionCount: number;
+  categories: { category: string; count: number }[];
+}
+
+export interface RosterEntry {
+  rollNo: string;
+  name?: string;
+}
+
+export interface ExamLinkSummary {
+  code: string;
+  title: string;
+  batchLabel?: string;
+  isOpen: boolean;
+  testId: string;
+  scheduleId: string;
+  durationMinutes: number;
+  questionsPerStudent: number;
+  totalMarks: number;
+  rosterCount: number;
+  createdAt: string;
+}
+
+export type RosterStatus = 'not_started' | 'in_progress' | 'paused' | 'submitted';
+
+export interface ExamStudentRow {
+  studentId: string;
+  rollNo: string;
+  name: string;
+  status: RosterStatus;
+  attemptId: string | null;
+  startedAt: string | null;
+  submittedAt: string | null;
+  score: number | null;
+  percentage: number | null;
+  strikes: number;
+  flagged: boolean;
+  flagReason: string | null;
+  gradingStatus: string | null;
+}
+
+export interface ExamLinkDetail extends ExamLinkSummary {
+  counts: { rostered: number; notStarted: number; inProgress: number; paused: number; submitted: number; flagged: number };
+  students: ExamStudentRow[];
+}
+
+export interface CreateExamPayload {
+  bankIds: string[];
+  title: string;
+  batchLabel?: string;
+  durationMinutes: number;
+  sections: { category: string; count: number }[];
+  negativeMarks: number;
+  roster: RosterEntry[];
+  openNow: boolean;
+  showResultToStudent: boolean;
+}
+
+export interface OpenExamInfo {
+  code: string;
+  title: string;
+  batchLabel?: string;
+  isOpen: boolean;
+  durationMinutes: number;
+  questionsPerStudent: number;
+  totalMarks: number;
+}
+
+/** Parse pasted roster text: one student per line, "roll number, name" (comma, tab or 2+ spaces). */
+export const parseRosterText = (text: string): RosterEntry[] => {
+  const out: RosterEntry[] = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const parts = line.split(/\t|,|;|\s{2,}/).map((p) => p.trim()).filter(Boolean);
+    if (!parts.length) continue;
+    const [rollNo, ...rest] = parts;
+    if (/^(roll|s\.?\s*no|sl)/i.test(rollNo)) continue; // header row
+    out.push({ rollNo, name: rest.join(' ') || undefined });
+  }
+  return out;
+};
+
+export const examDayService = {
+  getBanks: async (): Promise<ExamBank[]> => (await api.get('/exam-day/banks')).data,
+  listLinks: async (): Promise<ExamLinkSummary[]> => (await api.get('/exam-day/links')).data,
+  createLink: async (payload: CreateExamPayload): Promise<ExamLinkSummary & { roster: { added: number; alreadyOnRoster: number; total: number } }> =>
+    (await api.post('/exam-day/links', payload)).data,
+  getLink: async (code: string): Promise<ExamLinkDetail> => (await api.get(`/exam-day/links/${code}`)).data,
+  addRoster: async (code: string, roster: RosterEntry[]) => (await api.post(`/exam-day/links/${code}/roster`, { roster })).data,
+  setOpen: async (code: string, isOpen: boolean): Promise<ExamLinkSummary> => (await api.post(`/exam-day/links/${code}/open`, { isOpen })).data,
+  downloadResults: async (code: string, filename: string) => {
+    const res = await api.get(`/exam-day/links/${code}/results.csv`, { responseType: 'blob' });
+    const url = URL.createObjectURL(res.data as Blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  },
+  // Public
+  getOpenExam: async (code: string): Promise<OpenExamInfo> => (await api.get(`/open-exam/${code}`)).data,
+  enterOpenExam: async (code: string, rollNo: string) => (await api.post(`/open-exam/${code}/enter`, { rollNo })).data,
+};

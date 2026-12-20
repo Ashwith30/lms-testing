@@ -47,7 +47,7 @@ export const SubmitAnalysisModal: React.FC<SubmitAnalysisModalProps> = ({
 
   questions.forEach((q) => {
     const ans = answers[q.id];
-    const isAnswered = ans && ans.selectedOption !== null && ans.selectedOption !== undefined;
+    const isAnswered = !!ans && ((ans.selectedOption !== null && ans.selectedOption !== undefined) || !!(ans.textAnswer && ans.textAnswer.trim()));
     const isMarked = ans?.status === 'marked';
 
     if (isAnswered) {
@@ -182,7 +182,7 @@ export const SubmitAnalysisModal: React.FC<SubmitAnalysisModalProps> = ({
             <div className="grid grid-cols-5 sm:grid-cols-8 md:grid-cols-10 gap-2 p-3 sm:p-3.5 bg-slate-50 rounded-xl border border-slate-200 max-h-48 overflow-y-auto">
               {questions.map((q, idx) => {
                 const ans = answers[q.id];
-                const isAnswered = ans && ans.selectedOption !== null && ans.selectedOption !== undefined;
+                const isAnswered = !!ans && ((ans.selectedOption !== null && ans.selectedOption !== undefined) || !!(ans.textAnswer && ans.textAnswer.trim()));
                 const isMarked = ans?.status === 'marked';
 
                 let badgeStyle = 'bg-white border-slate-300 text-slate-700 hover:border-slate-400';

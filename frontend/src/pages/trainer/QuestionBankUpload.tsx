@@ -50,9 +50,17 @@ export const QuestionBankUpload = () => {
   };
 
   const processFile = async (selectedFile: File) => {
-    if (!selectedFile.name.endsWith('.xlsx')) {
-      toast('Please upload a valid .xlsx file', 'error');
-      return;
+    // Accept by extension (any letter case) or, failing that, by content: an .xlsx file is a
+    // zip archive starting with "PK". Browsers and Windows sometimes drop or change the extension.
+    const lowerName = selectedFile.name.toLowerCase();
+    const hasExcelExtension = ['.xlsx', '.xls', '.csv'].some((ext) => lowerName.endsWith(ext));
+    if (!hasExcelExtension) {
+      const head = new Uint8Array(await selectedFile.slice(0, 4).arrayBuffer());
+      const looksLikeXlsx = head[0] === 0x50 && head[1] === 0x4b && head[2] === 0x03 && head[3] === 0x04;
+      if (!looksLikeXlsx) {
+        toast(`"${selectedFile.name}" is not an Excel file. Please choose a .xlsx file.`, 'error');
+        return;
+      }
     }
     
     setFile(selectedFile);
@@ -137,7 +145,7 @@ export const QuestionBankUpload = () => {
                 <input
                   id="file-upload"
                   type="file"
-                  accept=".xlsx"
+                  accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                   className="sr-only"
                   onChange={handleFileChange}
                 />

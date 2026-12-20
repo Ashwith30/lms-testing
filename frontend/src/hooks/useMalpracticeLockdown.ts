@@ -106,13 +106,21 @@ export const useMalpracticeLockdown = ({
     };
 
     // 7. Clipboard Actions
+    const isAnswerField = (target: EventTarget | null) => {
+      const el = target as HTMLElement | null;
+      return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+    };
+
     const handleCopy = (e: ClipboardEvent) => {
       e.preventDefault();
+      // Copying inside the student's own answer box is blocked quietly, not counted as a strike
+      if (isAnswerField(e.target)) return;
       triggerDebouncedViolation('SHORTCUT_BLOCKED', 'Copying test content is prohibited', 2000);
     };
 
     const handleCut = (e: ClipboardEvent) => {
       e.preventDefault();
+      if (isAnswerField(e.target)) return;
       triggerDebouncedViolation('SHORTCUT_BLOCKED', 'Cutting content is prohibited', 2000);
     };
 
@@ -149,6 +157,15 @@ export const useMalpracticeLockdown = ({
           e.stopPropagation();
           triggerDebouncedViolation('DEVTOOLS_OPEN', 'Inspect element shortcut blocked', 2000);
           return;
+        }
+
+        // Inside an answer box: select all / undo / redo are normal editing; copy & cut are blocked quietly
+        if (isAnswerField(e.target)) {
+          if (key === 'a' || key === 'z' || key === 'y') return;
+          if (key === 'c' || key === 'x') {
+            e.preventDefault();
+            return;
+          }
         }
 
         // Copy / Paste / Cut / Select all

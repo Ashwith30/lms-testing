@@ -230,7 +230,7 @@ export const ProctoringSetupModal: React.FC<ProctoringSetupModalProps> = ({
               </div>
               <div className="flex items-start gap-2">
                 <span className="text-amber-600 font-bold">•</span>
-                <span><strong>Auto-Submission:</strong> Reaching {isTouchDevice ? '5' : '3'} violations will immediately lock and submit your exam.</span>
+                <span><strong>Warnings:</strong> Violations are counted. After 3 the test pauses until the invigilator lets you continue; after 5 it is submitted automatically.</span>
               </div>
             </div>
           </div>

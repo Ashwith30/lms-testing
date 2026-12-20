@@ -141,6 +141,66 @@ export interface Question {
   category: string;
   isCorrect?: boolean | null;
   userSelectedOption?: string | null;
+
+  // Exam engine (per-student paper)
+  negativeMarks?: number;
+  sectionIndex?: number;
+  sectionId?: string | null;
+  sectionTitle?: string | null;
+  acceptedAnswers?: string[] | null;
+  textAnswer?: string | null;
+  marksAwarded?: number | null;
+}
+
+export interface PaperSection {
+  index: number;
+  id: string | null;
+  title: string;
+  instructions?: string | null;
+  durationMinutes?: number | null;
+  questionCount: number;
+  state: 'open' | 'done' | 'current' | 'upcoming';
+  endsAt?: string | null;
+}
+
+export interface AttemptPaperState {
+  attemptId: string;
+  status: string;
+  startedAt?: string;
+  expiresAt?: string;
+  serverTime?: string;
+  sequentialSections?: boolean;
+  currentSectionIndex?: number;
+  sections?: PaperSection[];
+  strikes?: number;
+  pauseAt?: number;
+  submitAt?: number;
+  flagged?: boolean;
+}
+
+export interface AttemptPaper extends AttemptPaperState {
+  questions: Question[];
+}
+
+export interface ViolationResult {
+  action: 'warn' | 'paused' | 'auto_submitted' | 'logged' | 'closed';
+  strikes: number;
+  pauseAt?: number;
+  submitAt?: number;
+  status: string;
+  counted?: boolean;
+}
+
+export interface TestSectionConfig {
+  id?: string;
+  title: string;
+  instructions?: string | null;
+  durationMinutes?: number | null;
+  questionCount?: number | null;
+  marksPerQuestion?: number | null;
+  negativeMarks?: number | null;
+  shuffleQuestions: boolean;
+  questionIds: string[];
 }
 
 export interface ProctoringProfile {
@@ -165,6 +225,9 @@ export interface TestSettings {
   autoSubmit: boolean;
   enableCalculator: boolean;
   enablePalette: boolean;
+  negativeMarkValue?: number | null; // marks deducted per wrong answer when negative marking is on (default: a quarter of the question's marks)
+  strikePauseAt?: number; // proctoring strike that pauses the test for review (default 3)
+  strikeSubmitAt?: number; // proctoring strike that auto-submits the test (default 5)
 }
 
 export interface Test {
@@ -262,8 +325,10 @@ export interface ProctoringSummary {
 export interface AnswerRecord {
   questionId: string;
   selectedOption: 'A' | 'B' | 'C' | 'D' | null;
+  textAnswer?: string | null;
   status: 'not_visited' | 'visited' | 'answered' | 'marked';
   isCorrect?: boolean | null;
+  marksAwarded?: number | null;
 }
 
 export interface ViolationLog {
@@ -294,6 +359,12 @@ export interface Attempt {
   violationLogs?: ViolationLog[];
   proctoringSummary?: ProctoringSummary;
   expiresAt?: string;
+  strikes?: number;
+  flagged?: boolean;
+  flagReason?: string | null;
+  reviewStatus?: string | null;
+  gradingStatus?: string | null;
+  currentSectionIndex?: number;
 }
 
 export interface ProctoringLog {
@@ -346,7 +417,10 @@ export type ViolationType =
   | 'PHONE_DETECTED'
   | 'DEVTOOLS_OPEN'
   | 'SHORTCUT_BLOCKED'
-  | 'CONTEXT_MENU_BLOCKED';
+  | 'CONTEXT_MENU_BLOCKED'
+  | 'PAGE_RELOAD'
+  | 'MULTIPLE_SCREENS'
+  | 'SIDE_PANEL_SUSPECTED';
 
 export interface NotificationItem {
   id: string;

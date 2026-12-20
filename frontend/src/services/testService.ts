@@ -1,5 +1,30 @@
-import { Test, Schedule, Attempt, Question, ScheduleAttendance, ExtendSchedulePayload } from '../types';
+import {
+  Test, Schedule, Attempt, Question, ScheduleAttendance, ExtendSchedulePayload,
+  AttemptPaper, AttemptPaperState, ViolationResult, ViolationType, TestSectionConfig
+} from '../types';
 import { api } from './api';
+
+export interface FlaggedAttempt {
+  attemptId: string;
+  studentId: string;
+  studentName: string;
+  rollNumber?: string | null;
+  status: string;
+  strikes: number;
+  flagReason?: string | null;
+  reviewStatus?: string | null;
+  pausedAt?: string | null;
+  violationLogs?: { type: string; timestamp: string; reason?: string }[];
+}
+
+export interface WrittenAnswer {
+  questionId: string;
+  question: string;
+  maxMarks: number;
+  answer?: string | null;
+  marksAwarded?: number | null;
+  explanation?: string | null;
+}
 
 export const testService = {
   getTrainerTests: async (trainerId?: string): Promise<Test[]> => {
@@ -185,6 +210,60 @@ export const testService = {
     const query = scheduleId ? `?scheduleId=${encodeURIComponent(scheduleId)}` : '';
     const res = await api.get(`/tests/${testId}/attempt-questions${query}`);
     return res.data;
+  },
+
+  // --- Exam engine ---
+  getAttemptPaper: async (attemptId: string): Promise<AttemptPaper> => {
+    const res = await api.get(`/attempts/${attemptId}/paper`);
+    return res.data;
+  },
+
+  getAttemptState: async (attemptId: string): Promise<AttemptPaperState> => {
+    const res = await api.get(`/attempts/${attemptId}/state`);
+    return res.data;
+  },
+
+  goToNextSection: async (attemptId: string): Promise<AttemptPaperState> => {
+    const res = await api.post(`/attempts/${attemptId}/sections/next`);
+    return res.data;
+  },
+
+  reportViolation: async (
+    attemptId: string,
+    payload: { type: ViolationType; reason?: string; severity?: string; snapshotUrl?: string }
+  ): Promise<ViolationResult> => {
+    const res = await api.post(`/attempts/${attemptId}/violations`, payload);
+    return res.data;
+  },
+
+  getTestSections: async (testId: string): Promise<TestSectionConfig[]> => {
+    const res = await api.get(`/tests/${testId}/sections`);
+    return res.data;
+  },
+
+  saveTestSections: async (testId: string, sections: TestSectionConfig[]): Promise<TestSectionConfig[]> => {
+    const res = await api.put(`/tests/${testId}/sections`, { sections });
+    return res.data;
+  },
+
+  getFlaggedAttempts: async (scheduleId: string): Promise<FlaggedAttempt[]> => {
+    const res = await api.get(`/schedules/${scheduleId}/flagged`);
+    return res.data;
+  },
+
+  resumeAttempt: async (attemptId: string, clearFlag = false) => {
+    const res = await api.post(`/attempts/${attemptId}/resume`, { clearFlag });
+    return res.data;
+  },
+
+  getWrittenAnswers: async (attemptId: string): Promise<WrittenAnswer[]> => {
+    const res = await api.get(`/attempts/${attemptId}/written-answers`);
+    return res.data;
+  },
+
+  gradeWrittenAnswer: async (attemptId: string, questionId: string, marks: number) => {
+    const res = await api.post(`/attempts/${attemptId}/grade-written`, { questionId, marks });
+    return res.data as { score: number; percentage: number; gradingStatus: string };
   },
 
   getQuestionsForTest: async (testId: string): Promise<Question[]> => {

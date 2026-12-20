@@ -177,11 +177,16 @@ export const TestResult = () => {
   let correctCount = 0;
   let incorrectCount = 0;
   let unattemptedCount = 0;
+  let pendingCount = 0;
 
   if (questions.length > 0) {
     questions.forEach(q => {
       const ans = answers[q.id];
-      const selected = ans?.selectedOption || (q as any).userSelectedOption;
+      const selected = ans?.selectedOption || (q as any).userSelectedOption || (ans?.textAnswer || q.textAnswer || '').trim();
+      if (selected && (q.type || '').toUpperCase() === 'SUBJECTIVE' && (q.marksAwarded ?? ans?.marksAwarded) == null) {
+        pendingCount++;
+        return;
+      }
       const isCorrect = (ans?.isCorrect !== undefined && ans?.isCorrect !== null)
         ? ans.isCorrect
         : ((q as any).isCorrect !== undefined && (q as any).isCorrect !== null)
@@ -198,7 +203,7 @@ export const TestResult = () => {
     });
   } else {
     const totalQs = test.questionIds?.length || 0;
-    const attemptedQs = Object.values(answers).filter(a => a.selectedOption).length;
+    const attemptedQs = Object.values(answers).filter(a => a.selectedOption || a.textAnswer?.trim()).length;
     unattemptedCount = totalQs - attemptedQs;
   }
 
@@ -253,8 +258,10 @@ export const TestResult = () => {
             <div className="bg-slate-50 rounded-xl p-3 sm:p-4 border border-slate-100">
               <p className="text-[11px] sm:text-xs text-slate-500 font-medium uppercase tracking-wider">Attempted</p>
               <p className="text-xl sm:text-2xl font-bold text-slate-900 mt-1">
-                {Object.values(answers).filter(a => a.selectedOption).length}
-                <span className="text-xs font-normal text-slate-500"> / {test.questionIds?.length ?? 0}</span>
+                {questions.length > 0
+                  ? questions.length - unattemptedCount
+                  : Object.values(answers).filter(a => a.selectedOption || a.textAnswer?.trim()).length}
+                <span className="text-xs font-normal text-slate-500"> / {questions.length || (test.questionIds?.length ?? 0)}</span>
               </p>
             </div>
             <div className="bg-slate-50 rounded-xl p-3 sm:p-4 border border-slate-100">
@@ -281,6 +288,11 @@ export const TestResult = () => {
                 <MinusCircle className="h-4 w-4" />
                 <span>{unattemptedCount} Unattempted</span>
               </div>
+              {pendingCount > 0 && (
+                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-xs font-semibold">
+                  <span>{pendingCount} written answer{pendingCount === 1 ? '' : 's'} awaiting trainer marking (score may go up)</span>
+                </div>
+              )}
             </div>
           )}
           
@@ -440,8 +452,13 @@ export const TestResult = () => {
           <h2 className="text-xl font-bold text-slate-900">Question-by-Question Review</h2>
           {questions.map((q, idx) => {
             const ans = answers[q.id];
-            const userChoice = ans?.selectedOption || (q as any).userSelectedOption;
+            const qType = (q.type || 'MCQ').toUpperCase();
+            const isTextQ = qType === 'FILL_BLANK' || qType === 'SUBJECTIVE';
+            const textAnswer = (ans?.textAnswer ?? q.textAnswer ?? '') as string;
+            const marksAwarded = q.marksAwarded ?? ans?.marksAwarded ?? null;
+            const userChoice = isTextQ ? (textAnswer.trim() || null) : (ans?.selectedOption || (q as any).userSelectedOption);
             const isAnswered = !!userChoice;
+            const isPendingMarking = qType === 'SUBJECTIVE' && isAnswered && marksAwarded == null;
             const isCorrect = isAnswered && (
               (ans?.isCorrect !== undefined && ans?.isCorrect !== null)
                 ? ans.isCorrect
@@ -449,7 +466,7 @@ export const TestResult = () => {
                   ? (q as any).isCorrect
                   : (q.correctAnswer && userChoice === q.correctAnswer)
             );
-            const isWrong = isAnswered && !isCorrect;
+            const isWrong = isAnswered && !isCorrect && !isPendingMarking && !(qType === 'SUBJECTIVE' && (marksAwarded ?? 0) > 0);
 
             return (
               <Card key={q.id} className="border border-slate-200">
@@ -460,14 +477,24 @@ export const TestResult = () => {
                     <span className="text-xs bg-slate-200 text-slate-700 px-2 py-0.5 rounded font-medium">{q.difficulty}</span>
                   </div>
                   <div>
-                    {isCorrect && (
+                    {isPendingMarking && (
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                        Awaiting marking (out of {q.marks})
+                      </span>
+                    )}
+                    {qType === 'SUBJECTIVE' && marksAwarded != null && (
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                        {marksAwarded} / {q.marks} marks
+                      </span>
+                    )}
+                    {qType !== 'SUBJECTIVE' && isCorrect && (
                       <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                         <CheckCircle className="h-3.5 w-3.5" /> Correct (+{q.marks})
                       </span>
                     )}
-                    {isWrong && (
+                    {qType !== 'SUBJECTIVE' && isWrong && (
                       <span className="inline-flex items-center gap-1 text-xs font-semibold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
-                        <XCircle className="h-3.5 w-3.5" /> Incorrect {test.settings.negativeMarking ? `(-${(q.marks * 0.25).toFixed(2)})` : '(0)'}
+                        <XCircle className="h-3.5 w-3.5" /> Incorrect ({marksAwarded != null ? marksAwarded : test.settings.negativeMarking ? `-${(q.marks * 0.25).toFixed(2)}` : 0})
                       </span>
                     )}
                     {!isAnswered && (
@@ -480,6 +507,21 @@ export const TestResult = () => {
                 <CardContent className="p-6 space-y-4">
                   <p className="font-medium text-slate-900 text-base">{q.question}</p>
                   
+                  {isTextQ && (
+                    <div className="space-y-2 text-sm">
+                      <div className="p-3 rounded-lg border border-slate-200 bg-white whitespace-pre-wrap">
+                        <span className="block text-xs font-semibold text-slate-500 mb-1">Your answer</span>
+                        {textAnswer.trim() ? textAnswer : <span className="italic text-slate-400">No answer</span>}
+                      </div>
+                      {qType === 'FILL_BLANK' && q.acceptedAnswers && q.acceptedAnswers.length > 0 && (
+                        <div className="p-3 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-900">
+                          <span className="font-semibold">Accepted answer{q.acceptedAnswers.length > 1 ? 's' : ''}:</span> {q.acceptedAnswers.join(', ')}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {!isTextQ && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {['A', 'B', 'C', 'D'].map(optKey => {
                       const optText = q.options[optKey as keyof typeof q.options];
@@ -503,6 +545,7 @@ export const TestResult = () => {
                       );
                     })}
                   </div>
+                  )}
 
                   {q.explanation && (
                     <div className="p-3 bg-blue-50 border border-blue-100 rounded-lg text-xs text-blue-900">
