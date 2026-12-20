@@ -11,6 +11,15 @@ import { examDayService, OpenExamInfo } from '../../services/examDayService';
 const errorText = (e: unknown, fallback: string) =>
   (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail || fallback;
 
+// Exam-day tests are for lab computers only: phones and tablets are turned away.
+const isPhoneOrTablet = () => {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/Android|iPhone|iPad|iPod|Mobile|Silk|Kindle|Opera Mini|IEMobile/i.test(ua)) return true;
+  // iPadOS reports itself as a Mac; it has touch points, a real Mac does not
+  return /Macintosh/.test(ua) && (navigator.maxTouchPoints || 0) > 1;
+};
+
 /** Public entry page for an exam-day link: the student types their roll number and starts. */
 export const OpenExam: React.FC = () => {
   const { code: codeParam } = useParams<{ code?: string }>();
@@ -70,7 +79,14 @@ export const OpenExam: React.FC = () => {
         <CardContent className="p-8 space-y-6">
           <div className="flex justify-center"><Logo /></div>
 
-          {!info && (
+          {isPhoneOrTablet() && (
+            <div className="text-center space-y-2">
+              <h1 className="text-xl font-bold text-slate-900">Use a computer</h1>
+              <p className="text-sm text-slate-600">This test can only be taken on a lab computer. Please open the link on the computer given to you by your invigilator.</p>
+            </div>
+          )}
+
+          {!isPhoneOrTablet() && !info && (
             <form
               className="space-y-4"
               onSubmit={(e) => { e.preventDefault(); if (code.trim()) loadInfo(code.trim().toUpperCase()); }}
@@ -82,7 +98,7 @@ export const OpenExam: React.FC = () => {
             </form>
           )}
 
-          {info && (
+          {!isPhoneOrTablet() && info && (
             <form className="space-y-4" onSubmit={enter}>
               <div className="text-center space-y-1">
                 <h1 className="text-xl font-bold text-slate-900">{info.title}</h1>
