@@ -1,0 +1,179 @@
+name: Build and Deploy to Google Cloud Run
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  # asia-southeast1 (Singapore) supports native Cloud Run domain mapping
+  GCP_REGION: ${{ vars.GCP_REGION || 'asia-southeast1' }}
+  AR_REPO: ${{ vars.AR_REPO || 'lms-repo' }}
+  BACKEND_SERVICE: ${{ vars.BACKEND_SERVICE || 'lms-backend' }}
+  FRONTEND_SERVICE: ${{ vars.FRONTEND_SERVICE || 'lms-frontend' }}
+
+jobs:
+  deploy:
+    name: Build & Deploy (Backend + Frontend)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # ------------------------------------------------------------------
+      # 1. Build & Push Backend Image
+      # ------------------------------------------------------------------
+      - name: Build and push backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ env.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.AR_REPO }}/${{ env.BACKEND_SERVICE }}:${{ github.sha }}
+            ${{ env.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.AR_REPO }}/${{ env.BACKEND_SERVICE }}:latest
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+
+      # ------------------------------------------------------------------
+      # 2. Deploy Backend to Cloud Run (connected to Cloud SQL PostgreSQL)
+      # ------------------------------------------------------------------
+      - name: Deploy backend to Cloud Run
+        id: deploy_backend
+        env:
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          CLOUD_SQL_CONNECTION_NAME: ${{ secrets.CLOUD_SQL_CONNECTION_NAME }}
+        run: |
+          IMAGE="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/${BACKEND_SERVICE}:${GITHUB_SHA}"
+
+          gcloud run deploy "${BACKEND_SERVICE}" \
+            --project="${GCP_PROJECT_ID}" \
+            --region="${GCP_REGION}" \
+            --image="${IMAGE}" \
+            --platform=managed \
+            --allow-unauthenticated \
+            --port=8080 \
+            --cpu=1 \
+            --memory=512Mi \
+            --min-instances=0 \
+            --max-instances=5 \
+            --add-cloudsql-instances="${CLOUD_SQL_CONNECTION_NAME}" \
+            --set-secrets="DATABASE_URL=LMS_DATABASE_URL:latest,JWT_SECRET_KEY=LMS_JWT_SECRET_KEY:latest" \
+            --update-env-vars="^|^ENVIRONMENT=production"
+
+          BACKEND_URL=$(gcloud run services describe "${BACKEND_SERVICE}" \
+            --project="${GCP_PROJECT_ID}" \
+            --region="${GCP_REGION}" \
+            --format="value(status.url)")
+
+          echo "url=${BACKEND_URL}" >> "${GITHUB_OUTPUT}"
+          echo "Deployed backend URL: ${BACKEND_URL}"
+
+      # ------------------------------------------------------------------
+      # 3. Resolve Frontend API URL (custom domain if set, else Cloud Run URL)
+      # ------------------------------------------------------------------
+      - name: Resolve VITE_API_URL
+        id: api_url
+        env:
+          API_CUSTOM_DOMAIN: ${{ vars.API_CUSTOM_DOMAIN }}
+          BACKEND_URL: ${{ steps.deploy_backend.outputs.url }}
+        run: |
+          if [ -n "${API_CUSTOM_DOMAIN}" ]; then
+            BASE="${API_CUSTOM_DOMAIN%/}"
+          else
+            BASE="${BACKEND_URL%/}"
+          fi
+          echo "vite_api_url=${BASE}/api" >> "${GITHUB_OUTPUT}"
+          echo "Using VITE_API_URL=${BASE}/api"
+
+      # ------------------------------------------------------------------
+      # 4. Build & Push Frontend Image
+      # ------------------------------------------------------------------
+      - name: Build and push frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          file: ./frontend/Dockerfile
+          platforms: linux/amd64
+          push: true
+          build-args: |
+            VITE_API_URL=${{ steps.api_url.outputs.vite_api_url }}
+            VITE_ENABLE_DEMO_LOGIN=${{ vars.VITE_ENABLE_DEMO_LOGIN || 'false' }}
+          tags: |
+            ${{ env.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.AR_REPO }}/${{ env.FRONTEND_SERVICE }}:${{ github.sha }}
+            ${{ env.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.AR_REPO }}/${{ env.FRONTEND_SERVICE }}:latest
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+
+      # ------------------------------------------------------------------
+      # 5. Deploy Frontend to Cloud Run
+      # ------------------------------------------------------------------
+      - name: Deploy frontend to Cloud Run
+        id: deploy_frontend
+        env:
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+        run: |
+          IMAGE="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/${FRONTEND_SERVICE}:${GITHUB_SHA}"
+
+          gcloud run deploy "${FRONTEND_SERVICE}" \
+            --project="${GCP_PROJECT_ID}" \
+            --region="${GCP_REGION}" \
+            --image="${IMAGE}" \
+            --platform=managed \
+            --allow-unauthenticated \
+            --port=8080 \
+            --cpu=1 \
+            --memory=256Mi \
+            --min-instances=0 \
+            --max-instances=5
+
+          FRONTEND_URL=$(gcloud run services describe "${FRONTEND_SERVICE}" \
+            --project="${GCP_PROJECT_ID}" \
+            --region="${GCP_REGION}" \
+            --format="value(status.url)")
+
+          echo "url=${FRONTEND_URL}" >> "${GITHUB_OUTPUT}"
+          echo "Deployed frontend URL: ${FRONTEND_URL}"
+
+      # ------------------------------------------------------------------
+      # 6. Sync Backend CORS_ORIGINS with Frontend Cloud Run & Custom Domain
+      # ------------------------------------------------------------------
+      - name: Update backend CORS_ORIGINS
+        env:
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          FRONTEND_URL: ${{ steps.deploy_frontend.outputs.url }}
+          FRONTEND_CUSTOM_DOMAIN: ${{ vars.FRONTEND_CUSTOM_DOMAIN }}
+        run: |
+          CORS_LIST="${FRONTEND_URL%/}"
+          if [ -n "${FRONTEND_CUSTOM_DOMAIN}" ]; then
+            CORS_LIST="${CORS_LIST},${FRONTEND_CUSTOM_DOMAIN%/}"
+          fi
+
+          gcloud run services update "${BACKEND_SERVICE}" \
+            --project="${GCP_PROJECT_ID}" \
+            --region="${GCP_REGION}" \
+            --update-env-vars="^|^ENVIRONMENT=production|CORS_ORIGINS=${CORS_LIST}"
+
+          echo "Updated backend CORS_ORIGINS=${CORS_LIST}"

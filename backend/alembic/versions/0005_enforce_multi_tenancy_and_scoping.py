@@ -50,13 +50,14 @@ def upgrade() -> None:
 
         # Backfill batches.institutionId from departments
         try:
-            conn.execute(sa.text("""
-                UPDATE batches
-                SET institutionId = (
-                    SELECT institutionId FROM departments WHERE departments.id = batches.departmentId
-                )
-                WHERE institutionId IS NULL AND departmentId IS NOT NULL;
-            """))
+            with conn.begin_nested():
+                conn.execute(sa.text("""
+                    UPDATE batches
+                    SET "institutionId" = (
+                        SELECT "institutionId" FROM departments WHERE departments.id = batches."departmentId"
+                    )
+                    WHERE "institutionId" IS NULL AND "departmentId" IS NOT NULL;
+                """))
         except Exception:
             pass
 
@@ -74,20 +75,21 @@ def upgrade() -> None:
 
         # Backfill tests.institutionId from authorId
         try:
-            conn.execute(sa.text("""
-                UPDATE tests
-                SET institutionId = authorId
-                WHERE institutionId IS NULL
-                  AND authorId IN (SELECT userId FROM institution_profiles);
-            """))
-            conn.execute(sa.text("""
-                UPDATE tests
-                SET institutionId = (
-                    SELECT institutionId FROM trainer_profiles WHERE trainer_profiles.userId = tests.authorId
-                )
-                WHERE institutionId IS NULL
-                  AND authorId IN (SELECT userId FROM trainer_profiles);
-            """))
+            with conn.begin_nested():
+                conn.execute(sa.text("""
+                    UPDATE tests
+                    SET "institutionId" = "authorId"
+                    WHERE "institutionId" IS NULL
+                      AND "authorId" IN (SELECT "userId" FROM institution_profiles);
+                """))
+                conn.execute(sa.text("""
+                    UPDATE tests
+                    SET "institutionId" = (
+                        SELECT "institutionId" FROM trainer_profiles WHERE trainer_profiles."userId" = tests."authorId"
+                    )
+                    WHERE "institutionId" IS NULL
+                      AND "authorId" IN (SELECT "userId" FROM trainer_profiles);
+                """))
         except Exception:
             pass
 
@@ -105,13 +107,14 @@ def upgrade() -> None:
 
         # Backfill schedules.institutionId from tests
         try:
-            conn.execute(sa.text("""
-                UPDATE schedules
-                SET institutionId = (
-                    SELECT institutionId FROM tests WHERE tests.id = schedules.testId
-                )
-                WHERE institutionId IS NULL AND testId IS NOT NULL;
-            """))
+            with conn.begin_nested():
+                conn.execute(sa.text("""
+                    UPDATE schedules
+                    SET "institutionId" = (
+                        SELECT "institutionId" FROM tests WHERE tests.id = schedules."testId"
+                    )
+                    WHERE "institutionId" IS NULL AND "testId" IS NOT NULL;
+                """))
         except Exception:
             pass
 
@@ -129,20 +132,21 @@ def upgrade() -> None:
 
         # Backfill question_banks.institutionId from ownerId
         try:
-            conn.execute(sa.text("""
-                UPDATE question_banks
-                SET institutionId = ownerId
-                WHERE institutionId IS NULL
-                  AND ownerId IN (SELECT userId FROM institution_profiles);
-            """))
-            conn.execute(sa.text("""
-                UPDATE question_banks
-                SET institutionId = (
-                    SELECT institutionId FROM trainer_profiles WHERE trainer_profiles.userId = question_banks.ownerId
-                )
-                WHERE institutionId IS NULL
-                  AND ownerId IN (SELECT userId FROM trainer_profiles);
-            """))
+            with conn.begin_nested():
+                conn.execute(sa.text("""
+                    UPDATE question_banks
+                    SET "institutionId" = "ownerId"
+                    WHERE "institutionId" IS NULL
+                      AND "ownerId" IN (SELECT "userId" FROM institution_profiles);
+                """))
+                conn.execute(sa.text("""
+                    UPDATE question_banks
+                    SET "institutionId" = (
+                        SELECT "institutionId" FROM trainer_profiles WHERE trainer_profiles."userId" = question_banks."ownerId"
+                    )
+                    WHERE "institutionId" IS NULL
+                      AND "ownerId" IN (SELECT "userId" FROM trainer_profiles);
+                """))
         except Exception:
             pass
 
@@ -160,20 +164,21 @@ def upgrade() -> None:
 
         # Backfill materials.institutionId from authorId
         try:
-            conn.execute(sa.text("""
-                UPDATE materials
-                SET institutionId = authorId
-                WHERE institutionId IS NULL
-                  AND authorId IN (SELECT userId FROM institution_profiles);
-            """))
-            conn.execute(sa.text("""
-                UPDATE materials
-                SET institutionId = (
-                    SELECT institutionId FROM trainer_profiles WHERE trainer_profiles.userId = materials.authorId
-                )
-                WHERE institutionId IS NULL
-                  AND authorId IN (SELECT userId FROM trainer_profiles);
-            """))
+            with conn.begin_nested():
+                conn.execute(sa.text("""
+                    UPDATE materials
+                    SET "institutionId" = "authorId"
+                    WHERE "institutionId" IS NULL
+                      AND "authorId" IN (SELECT "userId" FROM institution_profiles);
+                """))
+                conn.execute(sa.text("""
+                    UPDATE materials
+                    SET "institutionId" = (
+                        SELECT "institutionId" FROM trainer_profiles WHERE trainer_profiles."userId" = materials."authorId"
+                    )
+                    WHERE "institutionId" IS NULL
+                      AND "authorId" IN (SELECT "userId" FROM trainer_profiles);
+                """))
         except Exception:
             pass
 
@@ -191,12 +196,13 @@ def upgrade() -> None:
 
         # Backfill notifications.institutionId from senderId
         try:
-            conn.execute(sa.text("""
-                UPDATE notifications
-                SET institutionId = senderId
-                WHERE institutionId IS NULL
-                  AND senderId IN (SELECT userId FROM institution_profiles);
-            """))
+            with conn.begin_nested():
+                conn.execute(sa.text("""
+                    UPDATE notifications
+                    SET "institutionId" = "senderId"
+                    WHERE "institutionId" IS NULL
+                      AND "senderId" IN (SELECT "userId" FROM institution_profiles);
+                """))
         except Exception:
             pass
 
@@ -206,28 +212,31 @@ def upgrade() -> None:
         # Drop legacy global unique index on studentNumber if it exists
         if 'ix_student_profiles_studentNumber' in sp_indices:
             try:
-                op.drop_index('ix_student_profiles_studentNumber', table_name='student_profiles')
+                with conn.begin_nested():
+                    op.drop_index('ix_student_profiles_studentNumber', table_name='student_profiles')
             except Exception:
                 pass
         # Re-create as standard non-unique index for query lookups
         try:
-            op.create_index(
-                'ix_student_profiles_studentNumber',
-                'student_profiles',
-                ['studentNumber'],
-                unique=False
-            )
+            with conn.begin_nested():
+                op.create_index(
+                    'ix_student_profiles_studentNumber',
+                    'student_profiles',
+                    ['studentNumber'],
+                    unique=False
+                )
         except Exception:
             pass
 
         if 'uq_institution_student_number' not in sp_indices and 'ix_student_profiles_institution_student_number' not in sp_indices:
             try:
-                op.create_index(
-                    'ix_student_profiles_institution_student_number',
-                    'student_profiles',
-                    ['institutionId', 'studentNumber'],
-                    unique=False
-                )
+                with conn.begin_nested():
+                    op.create_index(
+                        'ix_student_profiles_institution_student_number',
+                        'student_profiles',
+                        ['institutionId', 'studentNumber'],
+                        unique=False
+                    )
             except Exception:
                 pass
 
