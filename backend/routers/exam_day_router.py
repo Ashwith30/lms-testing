@@ -28,7 +28,7 @@ from database import get_db
 router = APIRouter(prefix="/api", tags=["exam-day"])
 
 STAFF = ("admin", "institution", "trainer")
-SECTION_ORDER = ["Quantitative Aptitude", "Logical Reasoning", "Verbal Ability"]
+SECTION_ORDER = ["Quantitative Aptitude", "Logical Reasoning", "Verbal Ability", "Coding"]
 CODE_ALPHABET = string.ascii_uppercase.replace("O", "").replace("I", "") + "23456789"
 
 
@@ -44,6 +44,8 @@ class RosterEntry(BaseModel):
 class SectionPick(BaseModel):
     category: str
     count: int = Field(ge=0)
+    durationMinutes: Optional[int] = Field(default=None, ge=1, le=600)  # set on every section = timed sections in order
+    marksPerQuestion: Optional[float] = Field(default=None, gt=0)
 
 
 class CreateExamPayload(BaseModel):
@@ -303,8 +305,10 @@ def create_exam_link(
 
     if payload.sections:
         picks = [(p.category, p.count) for p in payload.sections if p.count > 0]
+        extras = {p.category: p for p in payload.sections}
     else:
         picks = [(c, len(v)) for c, v in by_cat.items()]
+        extras = {}
     picks.sort(key=lambda p: (SECTION_ORDER.index(p[0]) if p[0] in SECTION_ORDER else 99, p[0]))
     if not picks:
         raise HTTPException(status_code=400, detail="Choose at least one question.")
@@ -342,6 +346,9 @@ def create_exam_link(
     db.add(test)
     db.flush()
 
+    all_timed = bool(extras) and all(extras[c].durationMinutes for c, _ in picks)
+    if all_timed:
+        settings["duration"] = sum(int(extras[c].durationMinutes) for c, _ in picks)
     order = 0
     for idx, (cat, count) in enumerate(picks):
         sec = models.TestSection(
@@ -349,8 +356,9 @@ def create_exam_link(
             testId=test.id,
             title=cat,
             orderIndex=idx,
-            durationMinutes=None,
+            durationMinutes=(extras[cat].durationMinutes if all_timed else None),
             questionCount=count if count < len(by_cat[cat]) else None,
+            marksPerQuestion=extras[cat].marksPerQuestion if cat in extras else None,
             negativeMarks=payload.negativeMarks if payload.negativeMarks > 0 else None,
             shuffleQuestions=True,
         )
@@ -373,7 +381,7 @@ def create_exam_link(
         institutionId=inst_id,
         startTime=(now - datetime.timedelta(minutes=5)).isoformat(),
         endTime=(now + datetime.timedelta(days=7)).isoformat(),
-        durationMinutes=payload.durationMinutes,
+        durationMinutes=int(settings["duration"]),
         attemptsAllowed=1,
     )
     db.add(sched)

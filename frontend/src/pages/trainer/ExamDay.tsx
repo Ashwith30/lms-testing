@@ -265,6 +265,8 @@ export const ExamDay: React.FC = () => {
   const [batchLabel, setBatchLabel] = useState('');
   const [duration, setDuration] = useState(60);
   const [counts, setCounts] = useState<Record<string, number>>({});
+  const [minutes, setMinutes] = useState<Record<string, number>>({});
+  const [marks, setMarks] = useState<Record<string, number>>({});
   const [negative, setNegative] = useState(0);
   const [rosterText, setRosterText] = useState('');
   const [openNow, setOpenNow] = useState(false);
@@ -279,6 +281,10 @@ export const ExamDay: React.FC = () => {
 
   const roster = useMemo(() => parseRosterText(rosterText), [rosterText]);
   const perStudent = Object.values(counts).reduce((a, b) => a + (b || 0), 0);
+  const activeCats = Object.keys(counts).filter((c) => (counts[c] || 0) > 0);
+  const totalMinutes = activeCats.reduce((a, c) => a + (minutes[c] || 0), 0);
+  const totalMarks = activeCats.reduce((a, c) => a + (counts[c] || 0) * (marks[c] || 1), 0);
+  const sectionsTimed = activeCats.length > 0 && activeCats.every((c) => (minutes[c] || 0) > 0);
 
   const chooseBank = (b: ExamBank) => {
     setBank(b);
@@ -287,8 +293,19 @@ export const ExamDay: React.FC = () => {
     setTitle(`AVN Placement Test - ${label.replace(/^batch/i, 'Batch')}`);
     // Default: half of each section (one full paper's worth), at least 1
     const def: Record<string, number> = {};
-    b.categories.forEach((c) => { def[c.category] = Math.max(1, Math.round(c.count / 2)); });
+    const mins: Record<string, number> = {};
+    const mk: Record<string, number> = {};
+    const defaultMinutes = (cat: string) =>
+      /quant/i.test(cat) ? 20 : /logic|reason/i.test(cat) ? 15 : /verbal|english/i.test(cat) ? 10 : /cod|program/i.test(cat) ? 45 : 15;
+    b.categories.forEach((c) => {
+      const isCoding = /cod|program/i.test(c.category);
+      def[c.category] = isCoding ? Math.min(2, c.count) : Math.max(1, Math.round(c.count / 2));
+      mins[c.category] = defaultMinutes(c.category);
+      mk[c.category] = isCoding ? 10 : 1;
+    });
     setCounts(def);
+    setMinutes(mins);
+    setMarks(mk);
     setStep(2);
   };
 
@@ -323,8 +340,13 @@ export const ExamDay: React.FC = () => {
         bankIds: [bank.id],
         title: title.trim() || 'Exam',
         batchLabel: batchLabel.trim() || undefined,
-        durationMinutes: duration,
-        sections: Object.entries(counts).map(([category, count]) => ({ category, count: count || 0 })),
+        durationMinutes: sectionsTimed ? totalMinutes : duration,
+        sections: Object.entries(counts).map(([category, count]) => ({
+          category,
+          count: count || 0,
+          durationMinutes: sectionsTimed ? minutes[category] || undefined : undefined,
+          marksPerQuestion: marks[category] || 1,
+        })),
         negativeMarks: negative,
         roster,
         openNow,
@@ -417,8 +439,12 @@ export const ExamDay: React.FC = () => {
                 <Input value={batchLabel} onChange={(e) => setBatchLabel(e.target.value)} />
               </div>
               <div>
-                <label className="text-sm font-medium text-slate-700">Time (minutes)</label>
-                <Input type="number" min={5} value={duration} onChange={(e) => setDuration(Number(e.target.value) || 0)} />
+                <label className="text-sm font-medium text-slate-700">Total time (minutes)</label>
+                {sectionsTimed ? (
+                  <p className="h-10 flex items-center text-slate-900 font-semibold">{totalMinutes} min (sum of section timers)</p>
+                ) : (
+                  <Input type="number" min={5} value={duration} onChange={(e) => setDuration(Number(e.target.value) || 0)} />
+                )}
               </div>
               <div>
                 <label className="text-sm font-medium text-slate-700">Negative marks per wrong answer</label>
@@ -428,11 +454,12 @@ export const ExamDay: React.FC = () => {
 
             <div>
               <p className="text-sm font-medium text-slate-700 mb-2">Questions each student gets (picked at random, so neighbours get different papers)</p>
-              <div className="grid md:grid-cols-3 gap-3">
+              <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-3">
                 {bank.categories.map((c) => (
-                  <div key={c.category} className="rounded-lg border p-3">
-                    <p className="text-sm text-slate-700">{c.category}</p>
-                    <div className="flex items-center gap-2 mt-1">
+                  <div key={c.category} className="rounded-lg border p-3 space-y-2">
+                    <p className="text-sm font-medium text-slate-800">{c.category}</p>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-slate-500 w-16">Questions</span>
                       <Input
                         type="number"
                         min={0}
@@ -440,12 +467,34 @@ export const ExamDay: React.FC = () => {
                         value={counts[c.category] ?? 0}
                         onChange={(e) => setCounts((p) => ({ ...p, [c.category]: Math.min(c.count, Math.max(0, Number(e.target.value) || 0)) }))}
                       />
-                      <span className="text-sm text-slate-500 whitespace-nowrap">of {c.count}</span>
+                      <span className="text-xs text-slate-500 whitespace-nowrap">of {c.count}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-slate-500 w-16">Minutes</span>
+                      <Input
+                        type="number"
+                        min={0}
+                        value={minutes[c.category] ?? 0}
+                        onChange={(e) => setMinutes((p) => ({ ...p, [c.category]: Math.max(0, Number(e.target.value) || 0) }))}
+                      />
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-slate-500 w-16">Marks each</span>
+                      <Input
+                        type="number"
+                        min={0.25}
+                        step={0.25}
+                        value={marks[c.category] ?? 1}
+                        onChange={(e) => setMarks((p) => ({ ...p, [c.category]: Math.max(0, Number(e.target.value) || 0) }))}
+                      />
                     </div>
                   </div>
                 ))}
               </div>
-              <p className="text-sm text-slate-600 mt-2">Total per student: <b>{perStudent}</b> questions, 1 mark each.</p>
+              <p className="text-sm text-slate-600 mt-2">
+                Total per student: <b>{perStudent}</b> questions, <b>{totalMarks}</b> marks
+                {sectionsTimed ? <>, <b>{totalMinutes}</b> minutes. Sections run one after another; each closes when its time is up.</> : '. Give every section minutes to time them separately.'}
+              </p>
             </div>
 
             <div>
