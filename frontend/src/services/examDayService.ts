@@ -51,6 +51,24 @@ export interface ExamStudentRow {
   gradingStatus: string | null;
   codeTestsPassed: number | null;
   codeTestsTotal: number | null;
+  currentSection?: string | null;
+  sectionSecondsLeft?: number | null;
+  answeredCount?: number;
+  questionCount?: number;
+  sections?: { title: string; answered: number; total: number; marks: number | null; maxMarks: number }[];
+  warnings?: Record<string, number>;
+  notedEvents?: number;
+  reloads?: number;
+  ipAddress?: string | null;
+}
+
+export interface StudentEvents {
+  attemptId: string;
+  startedAt: string | null;
+  submittedAt: string | null;
+  status: string;
+  flagReason: string | null;
+  events: { time: string; type: string; reason?: string; counted: boolean }[];
 }
 
 export interface ExamLinkDetail extends ExamLinkSummary {
@@ -113,6 +131,8 @@ export const examDayService = {
     (await api.post(`/exam-day/links/${code}/settings`, settings)).data,
   giveExtraTime: async (code: string, attemptId: string, minutes: number): Promise<{ attemptId: string; expiresAt: string }> =>
     (await api.post(`/exam-day/links/${code}/extra-time`, { attemptId, minutes })).data,
+  getStudentEvents: async (code: string, attemptId: string): Promise<StudentEvents> =>
+    (await api.get(`/exam-day/links/${code}/students/${attemptId}/events`)).data,
   resumeAll: async (code: string): Promise<{ resumed: number }> => (await api.post(`/exam-day/links/${code}/resume-all`)).data,
   setOpen: async (code: string, isOpen: boolean): Promise<ExamLinkSummary> => (await api.post(`/exam-day/links/${code}/open`, { isOpen })).data,
   downloadResults: async (code: string, filename: string) => {

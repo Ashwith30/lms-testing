@@ -14,6 +14,7 @@ import {
   ExamLinkDetail,
   ExamLinkSummary,
   RosterEntry,
+  StudentEvents,
 } from '../../services/examDayService';
 import { testService } from '../../services/testService';
 import { codeService } from '../../services/examDayService';
@@ -46,6 +47,16 @@ const readRosterFile = async (file: File): Promise<RosterEntry[]> => {
   return out;
 };
 
+const WARN_LABEL: Record<string, string> = {
+  TAB_SWITCH: 'tab', WINDOW_BLUR: 'window', FULLSCREEN_EXIT: 'fullscreen', DEVTOOLS_OPEN: 'devtools', APP_SWITCH_GESTURE: 'app switch',
+};
+const EVENT_LABEL: Record<string, string> = {
+  TAB_SWITCH: 'Switched tab', WINDOW_BLUR: 'Left the window', FULLSCREEN_EXIT: 'Left fullscreen', DEVTOOLS_OPEN: 'Opened developer tools',
+  APP_SWITCH_GESTURE: 'App switch gesture', CONTEXT_MENU_BLOCKED: 'Right-click blocked', SHORTCUT_BLOCKED: 'Shortcut blocked',
+  PAGE_RELOAD: 'Reloaded the page', MULTIPLE_SCREENS: 'Second screen connected', SIDE_PANEL_SUSPECTED: 'Side panel suspected',
+  FACE_MISSING: 'Face not seen (camera)', MULTIPLE_FACES: 'More than one person (camera)', PHONE_DETECTED: 'Phone seen (camera)',
+};
+
 const STATUS_LABEL: Record<string, { text: string; cls: string }> = {
   not_started: { text: 'Not started', cls: 'bg-slate-100 text-slate-600' },
   in_progress: { text: 'Writing', cls: 'bg-blue-100 text-blue-700' },
@@ -65,6 +76,8 @@ const ExamLinkView: React.FC<{ code: string; onBack: () => void }> = ({ code, on
   const [checking, setChecking] = useState<{ done: number; left: number | null } | null>(null);
   const [applyMarks, setApplyMarks] = useState(true);
   const [filter, setFilter] = useState<'all' | 'not_started' | 'in_progress' | 'paused' | 'submitted' | 'flagged'>('all');
+  const [openRow, setOpenRow] = useState<string | null>(null);
+  const [events, setEvents] = useState<StudentEvents | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -124,6 +137,17 @@ const ExamLinkView: React.FC<{ code: string; onBack: () => void }> = ({ code, on
       toast(errorText(e, 'Could not change who can enter.'), 'error');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const toggleRow = async (attemptId: string) => {
+    if (openRow === attemptId) { setOpenRow(null); return; }
+    setOpenRow(attemptId);
+    setEvents(null);
+    try {
+      setEvents(await examDayService.getStudentEvents(detail.code, attemptId));
+    } catch {
+      setEvents({ attemptId, startedAt: null, submittedAt: null, status: '', flagReason: null, events: [] });
     }
   };
 
@@ -320,32 +344,48 @@ const ExamLinkView: React.FC<{ code: string; onBack: () => void }> = ({ code, on
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-slate-500 text-left">
               <tr>
-                <th className="px-4 py-2">Roll No</th>
-                <th className="px-4 py-2">Name</th>
-                <th className="px-4 py-2">Year</th>
-                <th className="px-4 py-2">Branch</th>
-                <th className="px-4 py-2">Status</th>
-                <th className="px-4 py-2">Strikes</th>
-                <th className="px-4 py-2">Score</th>
-                <th className="px-4 py-2">Coding tests</th>
-                <th className="px-4 py-2"></th>
+                <th className="px-3 py-2">Roll No</th>
+                <th className="px-3 py-2">Name</th>
+                <th className="px-3 py-2">Year / Branch</th>
+                <th className="px-3 py-2">Status</th>
+                <th className="px-3 py-2">Section now</th>
+                <th className="px-3 py-2">Answered</th>
+                <th className="px-3 py-2">Warnings</th>
+                <th className="px-3 py-2">Score</th>
+                <th className="px-3 py-2">Coding tests</th>
+                <th className="px-3 py-2"></th>
               </tr>
             </thead>
             <tbody>
               {rows.map((s) => (
-                <tr key={s.studentId} className="border-t">
-                  <td className="px-4 py-2 font-mono">{s.rollNo}</td>
-                  <td className="px-4 py-2">{s.name}</td>
-                  <td className="px-4 py-2">{s.year || '–'}</td>
-                  <td className="px-4 py-2">{s.branch || '–'}</td>
-                  <td className="px-4 py-2">
+                <React.Fragment key={s.studentId}>
+                <tr className={`border-t ${s.attemptId ? 'cursor-pointer hover:bg-slate-50' : ''} ${openRow === s.attemptId ? 'bg-blue-50/50' : ''}`}
+                  onClick={() => s.attemptId && toggleRow(s.attemptId)}>
+                  <td className="px-3 py-2 font-mono">{s.rollNo}</td>
+                  <td className="px-3 py-2">{s.name}</td>
+                  <td className="px-3 py-2 text-xs text-slate-600">{[s.year, s.branch].filter(Boolean).join(' · ') || '–'}</td>
+                  <td className="px-3 py-2 whitespace-nowrap">
                     <span className={`text-xs px-2 py-1 rounded ${STATUS_LABEL[s.status]?.cls}`}>{STATUS_LABEL[s.status]?.text}</span>
-                    {s.flagged && <span className="ml-2 text-xs px-2 py-1 rounded bg-red-100 text-red-700" title={s.flagReason || ''}>Flagged</span>}
+                    {s.flagged && <span className="ml-1 text-xs px-2 py-1 rounded bg-red-100 text-red-700" title={s.flagReason || ''}>Flagged</span>}
                   </td>
-                  <td className="px-4 py-2">{s.strikes}</td>
-                  <td className="px-4 py-2">{s.score === null ? '–' : `${s.score} / ${detail.totalMarks}`}</td>
-                  <td className="px-4 py-2">{s.codeTestsTotal ? `${s.codeTestsPassed} / ${s.codeTestsTotal} passed` : '–'}</td>
-                  <td className="px-4 py-2 text-right">
+                  <td className="px-3 py-2 text-xs">
+                    {s.currentSection ? <>{s.currentSection}{s.sectionSecondsLeft != null && <span className="text-slate-500"> · {Math.floor(s.sectionSecondsLeft / 60)}m {s.sectionSecondsLeft % 60}s left</span>}</> : '–'}
+                  </td>
+                  <td className="px-3 py-2 text-xs whitespace-nowrap">
+                    {s.attemptId ? <>
+                      <b>{s.answeredCount ?? 0}</b> / {s.questionCount ?? 0}
+                      <div className="mt-1 h-1.5 w-20 rounded bg-slate-200"><div className="h-1.5 rounded bg-blue-500" style={{ width: `${s.questionCount ? Math.round(100 * (s.answeredCount ?? 0) / s.questionCount) : 0}%` }} /></div>
+                    </> : '–'}
+                  </td>
+                  <td className="px-3 py-2 text-xs">
+                    <b className={s.strikes >= 3 ? 'text-red-600' : ''}>{s.strikes}</b>
+                    {s.warnings && Object.keys(s.warnings).length > 0 && (
+                      <span className="text-slate-500"> ({Object.entries(s.warnings).map(([k, v]) => `${WARN_LABEL[k] || k} ${v}`).join(', ')})</span>
+                    )}
+                  </td>
+                  <td className="px-3 py-2 text-xs whitespace-nowrap">{s.score === null ? '–' : <b>{s.score} / {detail.totalMarks}</b>}</td>
+                  <td className="px-3 py-2 text-xs">{s.codeTestsTotal ? `${s.codeTestsPassed} / ${s.codeTestsTotal} passed` : '–'}</td>
+                  <td className="px-3 py-2 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                     {s.status === 'paused' && s.attemptId && (
                       <Button size="sm" onClick={() => resume(s.attemptId!)}>Let continue</Button>
                     )}
@@ -354,6 +394,51 @@ const ExamLinkView: React.FC<{ code: string; onBack: () => void }> = ({ code, on
                     )}
                   </td>
                 </tr>
+                {openRow === s.attemptId && (
+                  <tr className="bg-slate-50/70">
+                    <td colSpan={10} className="px-4 py-3">
+                      <div className="grid md:grid-cols-2 gap-4 text-xs">
+                        <div>
+                          <p className="font-semibold text-slate-700 mb-2">Sections</p>
+                          <table className="w-full">
+                            <thead className="text-slate-500"><tr><th className="text-left py-1">Section</th><th className="text-left">Answered</th><th className="text-left">Marks</th></tr></thead>
+                            <tbody>
+                              {(s.sections || []).map((sx) => (
+                                <tr key={sx.title} className="border-t border-slate-200">
+                                  <td className="py-1">{sx.title}</td>
+                                  <td>{sx.answered} / {sx.total}</td>
+                                  <td>{sx.marks === null ? '–' : `${sx.marks} / ${sx.maxMarks}`}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                          <p className="mt-3 text-slate-500">
+                            Started {s.startedAt ? new Date(s.startedAt).toLocaleTimeString() : '–'}
+                            {s.submittedAt && <> · submitted {new Date(s.submittedAt).toLocaleTimeString()}</>}
+                            {' '}· page reloads {s.reloads ?? 0}
+                            {s.ipAddress && <> · IP {s.ipAddress}</>}
+                            {' '}· other events noted {s.notedEvents ?? 0}
+                          </p>
+                          {s.flagReason && <p className="mt-1 text-red-700">{s.flagReason}</p>}
+                        </div>
+                        <div>
+                          <p className="font-semibold text-slate-700 mb-2">Proctoring timeline (newest first)</p>
+                          {!events ? <p className="text-slate-500">Loading…</p> : events.events.length === 0 ? <p className="text-slate-500">No events.</p> : (
+                            <ul className="max-h-56 overflow-y-auto space-y-1">
+                              {events.events.map((ev, n) => (
+                                <li key={n} className="flex gap-2">
+                                  <span className="font-mono text-slate-500 shrink-0">{ev.time ? new Date(ev.time).toLocaleTimeString() : ''}</span>
+                                  <span className={ev.counted ? 'text-red-700 font-semibold' : 'text-slate-600'}>{EVENT_LABEL[ev.type] || ev.type}{ev.counted ? ' (warning)' : ''}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                )}
+                </React.Fragment>
               ))}
               {!rows.length && (
                 <tr><td colSpan={9} className="px-4 py-6 text-center text-slate-500">No students here.</td></tr>

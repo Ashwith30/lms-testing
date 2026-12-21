@@ -290,6 +290,70 @@ def _code_test_totals(db: Session, attempt_ids: List[str]) -> Dict[str, tuple]:
     return {k: (v[0], v[1]) for k, v in out.items()}
 
 
+COUNTED_TYPES = ("TAB_SWITCH", "WINDOW_BLUR", "FULLSCREEN_EXIT", "DEVTOOLS_OPEN", "APP_SWITCH_GESTURE")
+
+
+def _attempt_progress(db: Session, atts: List[models.Attempt]) -> Dict[str, dict]:
+    """Per attempt: current section, time left, answered per section, marks per section, warning breakdown.
+
+    One extra query (answers, four light columns) for the whole roster; everything else comes from
+    the attempt rows already loaded.
+    """
+    if not atts:
+        return {}
+    answered: Dict[str, Dict[str, tuple]] = {}
+    for att_id, qid, opts, text, marks in db.query(
+        models.Answer.attemptId, models.Answer.questionId, models.Answer.selectedOptionIds,
+        models.Answer.subjectiveText, models.Answer.marksAwarded,
+    ).filter(models.Answer.attemptId.in_([a.id for a in atts])).all():
+        has = bool(opts and opts not in ("null", "[]")) or bool((text or "").strip())
+        answered.setdefault(att_id, {})[qid] = (has, marks)
+    now = exam_engine.utc_now()
+    out: Dict[str, dict] = {}
+    for att in atts:
+        plan = att.questionPlan or {}
+        secs = plan.get("sections") or []
+        mine = answered.get(att.id, {})
+        sections = []
+        for sec in secs:
+            qids = [e["questionId"] for e in sec.get("questions") or []]
+            got = [mine.get(q, (False, None)) for q in qids]
+            marks = [m for _, m in got if m is not None]
+            sections.append({
+                "title": sec.get("title") or "Section",
+                "answered": sum(1 for h, _ in got if h),
+                "total": len(qids),
+                "marks": round(sum(marks), 2) if marks else None,
+                "maxMarks": round(sum(float(e.get("marks") or 1) for e in sec.get("questions") or []), 2),
+            })
+        cur = int(att.currentSectionIndex or 0)
+        section_title, section_left = None, None
+        if att.status in exam_engine.ACTIVE_STATUSES and secs:
+            if exam_engine.is_sequential(plan) and cur < len(secs):
+                section_title = secs[cur].get("title")
+                deadline = exam_engine._section_deadline(att, secs[cur])
+                if deadline:
+                    section_left = max(0, int((deadline - now).total_seconds()))
+        types = Counter()
+        try:
+            for log in json.loads(att.violationLogs_json or "[]"):
+                types[str(log.get("type") or "OTHER")] += 1
+        except Exception:
+            pass
+        out[att.id] = {
+            "currentSection": section_title,
+            "sectionSecondsLeft": section_left,
+            "answeredCount": sum(sx["answered"] for sx in sections),
+            "questionCount": sum(sx["total"] for sx in sections),
+            "sections": sections,
+            "warnings": {k: v for k, v in types.items() if k in COUNTED_TYPES},
+            "notedEvents": sum(v for k, v in types.items() if k not in COUNTED_TYPES),
+            "reloads": max(int(att.reloadCount or 0), types.get("PAGE_RELOAD", 0)),
+            "ipAddress": att.ipAddress,
+        }
+    return out
+
+
 def _roster_status(db: Session, link: models.ExamLink) -> List[dict]:
     targets = (
         db.query(models.ScheduleStudentTarget)
@@ -306,6 +370,7 @@ def _roster_status(db: Session, link: models.ExamLink) -> List[dict]:
         attempts[att.studentId] = att  # keep latest
     code_tests = _code_test_totals(db, [a.id for a in attempts.values()])
     infos = _entry_infos(db, link.scheduleId)
+    progress = _attempt_progress(db, list(attempts.values()))
     rows = []
     for sid in ids:
         u = users.get(sid)
@@ -313,7 +378,9 @@ def _roster_status(db: Session, link: models.ExamLink) -> List[dict]:
         state = "not_started"
         if att:
             state = att.status if att.status in ("in_progress", "paused") else "submitted"
+        prog = progress.get(att.id, {}) if att else {}
         rows.append({
+            **prog,
             "studentId": sid,
             "rollNo": u.studentId if u else sid,
             "name": u.name if u else "",
@@ -576,6 +643,42 @@ def set_open_entry(
     return _link_summary(db, link)
 
 
+@router.get("/exam-day/links/{code}/students/{attempt_id}/events")
+def student_events(
+    code: str,
+    attempt_id: str,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles(*STAFF)),
+):
+    """Every proctoring event of one student, newest first (opened from the monitor table)."""
+    link = _get_link(db, code)
+    _require_link_owner(link, current_user, db)
+    att = db.query(models.Attempt).filter(
+        models.Attempt.id == attempt_id, models.Attempt.scheduleId == link.scheduleId
+    ).first()
+    if not att:
+        raise HTTPException(status_code=404, detail="Attempt not found in this exam.")
+    try:
+        logs = json.loads(att.violationLogs_json or "[]")
+    except Exception:
+        logs = []
+    events = [{
+        "time": l.get("timestamp"),
+        "type": l.get("type"),
+        "reason": l.get("reason"),
+        "counted": bool(l.get("counted")) if "counted" in l else l.get("type") in COUNTED_TYPES,
+    } for l in logs if isinstance(l, dict)]
+    events.reverse()
+    return {
+        "attemptId": att.id,
+        "startedAt": att.startedAt,
+        "submittedAt": att.submittedAt,
+        "status": att.status,
+        "flagReason": att.flagReason,
+        "events": events[:200],
+    }
+
+
 class ExamSettingsPayload(BaseModel):
     cameraEnabled: Optional[bool] = None
     autoResumeSeconds: Optional[int] = Field(default=None, ge=0, le=3600)
@@ -660,15 +763,28 @@ def export_results(
     total = db.query(models.Test).filter(models.Test.id == link.testId).first().totalMarks
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["Roll No", "Name", "Year", "Branch", "Status", "Score", "Out of", "Percentage", "Coding tests passed", "Strikes", "Flagged", "Flag reason", "Started", "Submitted"])
+    sec_titles: List[str] = []
+    for r in rows:
+        for sx in r.get("sections") or []:
+            if sx["title"] not in sec_titles:
+                sec_titles.append(sx["title"])
+    w.writerow(["Roll No", "Name", "Year", "Branch", "Status", "Score", "Out of", "Percentage"]
+               + [f"{t} marks" for t in sec_titles]
+               + ["Answered", "Coding tests passed", "Strikes", "Warnings (tab/window/fullscreen)", "Flagged", "Flag reason", "Started", "Submitted"])
     labels = {"not_started": "Absent / not started", "in_progress": "In progress", "paused": "Paused", "submitted": "Submitted"}
     for r in rows:
         w.writerow([
             r["rollNo"], r["name"], r["year"], r["branch"], labels.get(r["status"], r["status"]),
             "" if r["score"] is None else r["score"], total,
             "" if r["percentage"] is None else round(r["percentage"], 2),
+        ] + [
+            next(("" if sx["marks"] is None else sx["marks"] for sx in r.get("sections") or [] if sx["title"] == t), "")
+            for t in sec_titles
+        ] + [
+            f'{r.get("answeredCount", 0)}/{r.get("questionCount", 0)}' if r["attemptId"] else "",
             "" if r["codeTestsTotal"] is None else f'{r["codeTestsPassed"]}/{r["codeTestsTotal"]}',
-            r["strikes"], "Yes" if r["flagged"] else "", r["flagReason"] or "",
+            r["strikes"], ", ".join(f"{k} {v}" for k, v in (r.get("warnings") or {}).items()),
+            "Yes" if r["flagged"] else "", r["flagReason"] or "",
             r["startedAt"] or "", r["submittedAt"] or "",
         ])
     filename = re.sub(r"[^A-Za-z0-9._-]+", "_", f"{link.title}_{link.code}_results.csv")
