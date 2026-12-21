@@ -84,6 +84,14 @@ def run():
     check(r.json()["passed"]==0 and "ZeroDivision" in r.json()["cases"][0]["error"], "failing sample shows the error")
     r=requests.post(f"{B}/code/run-samples",headers=h2,json={"attemptId":a1,"questionId":"qc","language":"python","source":good})
     check(r.status_code==404, "cannot run samples on someone else's attempt")
+    # older exam without auto check, with many unchecked coding answers: must not starve the checker
+    d=Session()
+    d.add(models.Test(id="t-old",title="old",authorId="u-a",status="Published",settings_json=json.dumps({"duration":30})))
+    now=datetime.datetime.now(datetime.timezone.utc).isoformat()
+    for k in range(40):
+        d.add(models.Attempt(id=f"att-old{k}",testId="t-old",studentId="u-a",status="submitted",startedAt=now,submittedAt=now))
+        d.add(models.Answer(id=f"ans-old{k}",attemptId=f"att-old{k}",questionId="qc",subjectiveText="print(1)"))
+    d.commit(); d.close()
     # auto code check after submit
     requests.post(f"{B}/attempts/{a1}/sync-answer",headers=h1,json={"questionId":"qc","selectedOption":None,"status":"answered","textAnswer":good})
     r=requests.post(f"{B}/attempts/{a1}/submit",headers=h1,json={})
@@ -95,6 +103,7 @@ def run():
     check(res["passed"]==3 and ans.marksAwarded==10, f"all 3 hidden tests pass, full marks ({res.get('passed')}, {ans.marksAwarded})")
     d.close()
     d=Session(); check(code_autocheck.run_batch(d)==0, "nothing checked twice"); d.close()
+    d=Session(); check(d.query(models.Answer).filter(models.Answer.attemptId.like("att-old%"), models.Answer.testResults_json.isnot(None)).count()==0, "exams without auto check are left alone"); d.close()
     det=requests.get(f"{B}/exam-day/links/{c}",headers=H).json()
     row=[s for s in det["students"] if s["attemptId"]==a1][0]
     check(row["codeTestsPassed"]==3 and row["codeTestsTotal"]==3, "monitor shows 3/3")

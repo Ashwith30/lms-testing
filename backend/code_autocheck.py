@@ -51,10 +51,19 @@ def run_batch(db: Session, limit: int = 4) -> int:
     if not qids:
         return 0
     since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=LOOKBACK_DAYS)).isoformat()
+    # Only exams with autoCheckCode on. Filter in SQL: otherwise unchecked answers from other exams
+    # fill the batch every time and the ones we want are never reached.
+    test_ids = [
+        t.id for t in db.query(models.Test).filter(models.Test.settings_json.like('%"autoCheckCode": true%')).all()
+        if t.settings.get("autoCheckCode")
+    ]
+    if not test_ids:
+        return 0
     candidates = (
         db.query(models.Answer, models.Attempt)
         .join(models.Attempt, models.Attempt.id == models.Answer.attemptId)
-        .filter(models.Answer.questionId.in_(qids),
+        .filter(models.Attempt.testId.in_(test_ids),
+                models.Answer.questionId.in_(qids),
                 models.Answer.testResults_json.is_(None),
                 models.Attempt.status.notin_(exam_engine.ACTIVE_STATUSES),
                 models.Attempt.submittedAt.isnot(None),
