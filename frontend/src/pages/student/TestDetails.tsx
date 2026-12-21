@@ -150,17 +150,19 @@ export const TestDetails = () => {
                 <span className="text-blue-600 font-bold">•</span>
                 The test must be completed within the allotted time of {test.settings.duration} minutes.
               </li>
-              <li className="flex gap-3 text-amber-800 font-medium">
-                <span className="text-amber-600 font-bold">•</span>
-                Live AI Camera Proctoring will continuously detect face presence and mobile phone usage.
-              </li>
+              {test.settings?.cameraEnabled !== false && (
+                <li className="flex gap-3 text-amber-800 font-medium">
+                  <span className="text-amber-600 font-bold">•</span>
+                  The camera is used to check that you are present. Camera alerts are noted for the invigilator but never count as warnings.
+                </li>
+              )}
               <li className="flex gap-3 text-amber-800 font-medium">
                 <span className="text-amber-600 font-bold">•</span>
                 Fullscreen mode is strictly enforced. Leaving fullscreen, switching tabs, Alt+Tab, or trackpad app switch gestures will log violations.
               </li>
               <li className="flex gap-3 text-red-700 font-medium">
                 <span className="text-red-600 font-bold">•</span>
-                Proctoring warnings are counted. At {test.settings?.strikePauseAt ?? 3} warnings the test is paused until the invigilator lets you continue; at {test.settings?.strikeSubmitAt ?? 5} it is submitted automatically.
+                Warnings are counted only for leaving the test (switching tabs or windows, leaving fullscreen, opening developer tools). At {test.settings?.strikePauseAt ?? 3} warnings the test is paused{(test.settings?.autoResumeSeconds ?? 0) > 0 ? ` for ${test.settings?.autoResumeSeconds} seconds` : ' until the invigilator lets you continue'}; at {test.settings?.strikeSubmitAt ?? 5} it is submitted automatically.
               </li>
               {test.settings.negativeMarking && (
                 <li className="flex gap-3">
@@ -228,7 +230,7 @@ export const TestDetails = () => {
                   onChange={e => setAgreed(e.target.checked)}
                 />
                 <span className="text-sm font-medium text-slate-900">
-                  I have read and agree to all exam integrity instructions. I acknowledge that camera access and fullscreen lockdown are required.
+                  I have read and agree to all exam integrity instructions. I acknowledge that fullscreen lockdown is required{test.settings?.cameraEnabled !== false ? ' and the camera may be used' : ''}.
                 </span>
               </label>
             )}
@@ -258,6 +260,7 @@ export const TestDetails = () => {
         }}
         testTitle={test.title}
         durationMinutes={test.settings.duration}
+        cameraEnabled={test.settings?.cameraEnabled !== false}
       />
     </div>
   );

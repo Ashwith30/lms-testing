@@ -10,6 +10,7 @@ interface ProctoringSetupModalProps {
   onConfirmStart: () => void;
   testTitle: string;
   durationMinutes: number;
+  cameraEnabled?: boolean;
 }
 
 export const ProctoringSetupModal: React.FC<ProctoringSetupModalProps> = ({
@@ -17,7 +18,8 @@ export const ProctoringSetupModal: React.FC<ProctoringSetupModalProps> = ({
   onClose,
   onConfirmStart,
   testTitle,
-  durationMinutes
+  durationMinutes,
+  cameraEnabled = true
 }) => {
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [cameraPermission, setCameraPermission] = useState<'pending' | 'granted' | 'denied'>('pending');
@@ -41,6 +43,10 @@ export const ProctoringSetupModal: React.FC<ProctoringSetupModalProps> = ({
   };
 
   useEffect(() => {
+    if (!cameraEnabled) {
+      setIsInitializing(false);
+      return;
+    }
     if (!isOpen) {
       stopCameraStream();
       if (checkIntervalRef.current) clearInterval(checkIntervalRef.current);
@@ -120,7 +126,7 @@ export const ProctoringSetupModal: React.FC<ProctoringSetupModalProps> = ({
         streamRef.current = null;
       }
     };
-  }, [isOpen]);
+  }, [isOpen, cameraEnabled]);
 
   const handleClose = () => {
     stopCameraStream();
@@ -159,6 +165,7 @@ export const ProctoringSetupModal: React.FC<ProctoringSetupModalProps> = ({
         </div>
 
         <div className="p-6 space-y-6 max-h-[80vh] overflow-y-auto">
+          {cameraEnabled && (<>
           {/* Step 1: Camera & AI Verification */}
           <div className="space-y-3">
             <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
@@ -214,11 +221,13 @@ export const ProctoringSetupModal: React.FC<ProctoringSetupModalProps> = ({
             </div>
           </div>
 
+          </>)}
+
           {/* Step 2: Malpractice Rules */}
           <div className="space-y-3">
             <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-blue-600" />
-              2. Proctoring & Exam Integrity Rules
+              {cameraEnabled ? '2.' : '1.'} Proctoring & Exam Integrity Rules
             </h3>
 
             <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 text-xs text-slate-700 space-y-2">
@@ -232,13 +241,15 @@ export const ProctoringSetupModal: React.FC<ProctoringSetupModalProps> = ({
                 <span className="text-red-600 font-bold">•</span>
                 <span><strong>Tab Switching:</strong> Navigating away from this exam tab will log a malpractice warning.</span>
               </div>
-              <div className="flex items-start gap-2">
-                <span className="text-red-600 font-bold">•</span>
-                <span><strong>Camera Monitoring:</strong> Stepping away or multiple faces detected will flag security alerts.</span>
-              </div>
+              {cameraEnabled && (
+                <div className="flex items-start gap-2">
+                  <span className="text-slate-500 font-bold">•</span>
+                  <span><strong>Camera:</strong> Used to note when you step away. Camera alerts never count as warnings.</span>
+                </div>
+              )}
               <div className="flex items-start gap-2">
                 <span className="text-amber-600 font-bold">•</span>
-                <span><strong>Warnings:</strong> Violations are counted. After 3 the test pauses until the invigilator lets you continue; after 5 it is submitted automatically.</span>
+                <span><strong>Warnings:</strong> Only leaving the test counts (tabs, windows, fullscreen, developer tools). After 3 the test pauses briefly; after 5 it is submitted automatically.</span>
               </div>
             </div>
           </div>
@@ -252,7 +263,7 @@ export const ProctoringSetupModal: React.FC<ProctoringSetupModalProps> = ({
               className="mt-0.5 h-4 w-4 text-blue-600 rounded border-slate-300 focus:ring-blue-500"
             />
             <span className="text-xs font-medium text-slate-800 leading-relaxed">
-              I confirm that my camera is working, my face is clearly visible, and I agree to adhere to all exam integrity rules.
+              {cameraEnabled ? 'I confirm that my face is visible to the camera (if it works), and I agree to follow all exam rules.' : 'I agree to follow all exam rules and stay in fullscreen until I submit.'}
             </span>
           </label>
         </div>
@@ -265,10 +276,10 @@ export const ProctoringSetupModal: React.FC<ProctoringSetupModalProps> = ({
           <Button
             variant="primary"
             onClick={handleStartExam}
-            disabled={cameraPermission === 'pending' || !agreed}
+            disabled={(cameraEnabled && cameraPermission === 'pending') || !agreed}
             className="bg-blue-600 hover:bg-blue-700 px-6 font-bold w-full sm:w-auto"
           >
-            {cameraPermission === 'denied' ? 'Continue without camera' : `Launch ${isTouchDevice ? 'Exam' : 'Secure Exam'}`} ({durationMinutes}m)
+            {cameraEnabled && cameraPermission === 'denied' ? 'Continue without camera' : `Launch ${isTouchDevice ? 'Exam' : 'Secure Exam'}`} ({durationMinutes}m)
           </Button>
         </div>
       </div>

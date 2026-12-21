@@ -4,13 +4,13 @@ import { python } from '@codemirror/lang-python';
 import { cpp } from '@codemirror/lang-cpp';
 import { java } from '@codemirror/lang-java';
 import { indentUnit } from '@codemirror/language';
-import { Play } from 'lucide-react';
-import { codeService, CodeRunResult } from '../../services/examDayService';
+import { Play, ListChecks } from 'lucide-react';
+import { codeService, CodeRunResult, SampleCaseResult } from '../../services/examDayService';
 import { sampleInputFrom } from './CodeRunner';
 
 const LANGUAGES = [
-  { value: 'python', label: 'Python 3' },
   { value: 'c', label: 'C' },
+  { value: 'python', label: 'Python 3' },
   { value: 'cpp', label: 'C++' },
   { value: 'java', label: 'Java' },
 ];
@@ -39,16 +39,20 @@ interface Props {
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
+  samples?: { input: string; expected: string }[];
 }
 
 /** Code editor (line numbers, auto-indent, highlighting) + language picker + Run on Judge0. */
-export const CodeWorkspace: React.FC<Props> = ({ attemptId, questionId, questionText, value, onChange, disabled }) => {
+export const CodeWorkspace: React.FC<Props> = ({ attemptId, questionId, questionText, value, onChange, disabled, samples = [] }) => {
   const storeKey = `lms_code_lang_${attemptId}_${questionId}`;
   const [language, setLanguage] = useState<string>(() => {
-    try { return localStorage.getItem(storeKey) || guessLanguage(value) || 'python'; } catch { return 'python'; }
+    try { return localStorage.getItem(storeKey) || guessLanguage(value) || 'c'; } catch { return 'c'; }
   });
   const [runEnabled, setRunEnabled] = useState<boolean | null>(null);
-  const [stdin, setStdin] = useState(() => sampleInputFrom(questionText));
+  const firstSample = samples[0]?.input ?? '';
+  const [stdin, setStdin] = useState(() => firstSample || sampleInputFrom(questionText));
+  const [sampleResult, setSampleResult] = useState<{ passed: number; total: number; cases: SampleCaseResult[] } | null>(null);
+  const [checkingSamples, setCheckingSamples] = useState(false);
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<CodeRunResult | null>(null);
   const [error, setError] = useState('');
@@ -65,10 +69,11 @@ export const CodeWorkspace: React.FC<Props> = ({ attemptId, questionId, question
   }, []);
 
   useEffect(() => {
-    setStdin(sampleInputFrom(questionText));
+    setStdin(firstSample || sampleInputFrom(questionText));
     setResult(null);
     setError('');
-    try { setLanguage(localStorage.getItem(storeKey) || guessLanguage(value) || 'python'); } catch { /* ignore */ }
+    try { setLanguage(localStorage.getItem(storeKey) || guessLanguage(value) || 'c'); } catch { /* ignore */ }
+    setSampleResult(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [questionId]);
 
@@ -93,6 +98,19 @@ export const CodeWorkspace: React.FC<Props> = ({ attemptId, questionId, question
       setError(errorText(e, 'Could not run your code. Try again.'));
     } finally {
       setRunning(false);
+    }
+  };
+
+  const runSamples = async () => {
+    setCheckingSamples(true);
+    setError('');
+    setSampleResult(null);
+    try {
+      setSampleResult(await codeService.runSamples(attemptId, questionId, language, value));
+    } catch (e) {
+      setError(errorText(e, 'Could not check your code. Try again.'));
+    } finally {
+      setCheckingSamples(false);
     }
   };
 
@@ -122,6 +140,17 @@ export const CodeWorkspace: React.FC<Props> = ({ attemptId, questionId, question
         >
           <Play className="h-4 w-4" />{running ? 'Running…' : 'Run code'}
         </button>
+        {samples.length > 0 && (
+          <button
+            type="button"
+            onClick={runSamples}
+            disabled={disabled || checkingSamples || !value.trim() || runEnabled === false}
+            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-semibold px-4 py-2"
+            title="Run your code on the sample test and compare the output"
+          >
+            <ListChecks className="h-4 w-4" />{checkingSamples ? 'Checking…' : 'Check sample'}
+          </button>
+        )}
         <span className="text-xs text-slate-500">
           {runEnabled === false ? 'Running code is off for this test. Your code is still saved.' : 'Running does not submit. Your code saves as you type.'}
         </span>
@@ -151,6 +180,18 @@ export const CodeWorkspace: React.FC<Props> = ({ attemptId, questionId, question
         />
       </div>
 
+      {sampleResult && (
+        <div className={`rounded-lg border p-2 text-xs ${sampleResult.passed === sampleResult.total ? 'border-green-300 bg-green-50 text-green-900' : 'border-red-300 bg-red-50 text-red-900'}`}>
+          <strong>Sample test: {sampleResult.passed} of {sampleResult.total} passed.</strong>{' '}
+          {sampleResult.passed === sampleResult.total ? 'Hidden test cases are checked after you submit.' : ''}
+          {sampleResult.cases.filter((c) => !c.passed).map((c) => (
+            <div key={c.case} className="mt-1 font-mono whitespace-pre-wrap">
+              {c.error ? <>{c.status}:{'\n'}{c.error}</> : <>Expected: {c.expected}{'\n'}Your output: {c.output || '(nothing)'}</>}
+            </div>
+          ))}
+        </div>
+      )}
+
       <div className="grid md:grid-cols-2 gap-3">
         <div>
           <label className="text-xs font-medium text-slate-600">Input (stdin)</label>
@@ -166,7 +207,7 @@ export const CodeWorkspace: React.FC<Props> = ({ attemptId, questionId, question
           <label className="text-xs font-medium text-slate-600">
             Result {result && <span className={ok ? 'text-green-700' : 'text-red-600'}>· {result.status}{result.time ? ` · ${result.time}s` : ''}</span>}
           </label>
-          <pre className="w-full h-20 mt-1 overflow-auto rounded-lg border border-slate-300 bg-slate-900 text-slate-100 p-2 font-mono text-xs whitespace-pre-wrap">
+          <pre className={`w-full h-20 mt-1 overflow-auto rounded-lg border border-slate-300 bg-slate-900 p-2 font-mono text-xs whitespace-pre-wrap ${result && !ok ? 'text-red-200' : 'text-slate-100'}`}>
             {error ? <span className="text-red-300">{error}</span> : output}
           </pre>
         </div>

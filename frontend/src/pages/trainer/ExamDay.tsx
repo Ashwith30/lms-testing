@@ -137,6 +137,41 @@ const ExamLinkView: React.FC<{ code: string; onBack: () => void }> = ({ code, on
     }
   };
 
+  const changeSetting = async (settings: { cameraEnabled?: boolean; autoResumeSeconds?: number; autoCheckCode?: boolean }, msg: string) => {
+    setBusy(true);
+    try {
+      await examDayService.updateSettings(detail.code, settings);
+      await load();
+      toast(msg, 'success');
+    } catch (e) {
+      toast(errorText(e, 'Could not change the setting.'), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resumeAll = async () => {
+    try {
+      const r = await examDayService.resumeAll(detail.code);
+      toast(`${r.resumed} student${r.resumed === 1 ? '' : 's'} can continue now.`, 'success');
+      await load();
+    } catch (e) {
+      toast(errorText(e, 'Could not resume students.'), 'error');
+    }
+  };
+
+  const extraTime = async (attemptId: string, rollNo: string) => {
+    const raw = window.prompt(`Extra minutes for ${rollNo}?`, '10');
+    const minutes = raw ? parseInt(raw, 10) : NaN;
+    if (!minutes || minutes < 1 || minutes > 120) return;
+    try {
+      await examDayService.giveExtraTime(detail.code, attemptId, minutes);
+      toast(`${rollNo} has ${minutes} more minutes.`, 'success');
+    } catch (e) {
+      toast(errorText(e, 'Could not give extra time.'), 'error');
+    }
+  };
+
   const checkCode = async (restart: boolean) => {
     setChecking({ done: 0, left: null });
     let done = 0;
@@ -211,6 +246,23 @@ const ExamLinkView: React.FC<{ code: string; onBack: () => void }> = ({ code, on
               {detail.openEntry ? 'Allow only the list' : 'Let anyone enter (skip roster)'}
             </button>
           </div>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-slate-700">
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={detail.cameraEnabled !== false} disabled={busy}
+                onChange={(e) => changeSetting({ cameraEnabled: e.target.checked }, e.target.checked ? 'Camera is on for students who reload or start now.' : 'Camera is off for students who reload or start now.')} />
+              Use camera
+            </label>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={(detail.autoResumeSeconds ?? 0) > 0} disabled={busy}
+                onChange={(e) => changeSetting({ autoResumeSeconds: e.target.checked ? 60 : 0 }, e.target.checked ? 'Paused students continue by themselves after 60 seconds.' : 'Paused students now wait for you.')} />
+              Paused students continue after 60 s
+            </label>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={!!detail.autoCheckCode} disabled={busy}
+                onChange={(e) => changeSetting({ autoCheckCode: e.target.checked }, e.target.checked ? 'Coding answers are checked automatically after submit.' : 'Automatic coding check is off.')} />
+              Check coding answers automatically
+            </label>
+          </div>
           <p className="text-xs text-slate-500">Exam code: <b>{detail.code}</b>. Students can also open {window.location.origin}/exam and type this code.</p>
         </CardContent>
       </Card>
@@ -239,7 +291,7 @@ const ExamLinkView: React.FC<{ code: string; onBack: () => void }> = ({ code, on
         <CardContent className="p-5 space-y-3">
           <p className="font-medium text-slate-800">Coding test cases</p>
           <p className="text-sm text-slate-500">
-            After students submit, run every typed coding answer against the question's 3 test cases on Judge0. Each student sees how many
+            Coding answers are checked automatically a few seconds after each student submits (when that setting is on). You can also run the check here. Each student sees how many
             test cases passed in their result, and the count goes into the table and the CSV. The language is worked out from the code.
           </p>
           <label className="flex items-center gap-2 text-sm text-slate-700">
@@ -260,7 +312,10 @@ const ExamLinkView: React.FC<{ code: string; onBack: () => void }> = ({ code, on
         <CardContent className="p-0 overflow-x-auto">
           <div className="flex items-center justify-between px-4 py-3 border-b">
             <p className="font-medium text-slate-800">Students ({rows.length})</p>
-            <button className="text-sm text-slate-500 flex items-center gap-1" onClick={load}><RefreshCw className="h-3 w-3" />Updates every 10 s</button>
+            <div className="flex items-center gap-3">
+              {c.paused > 0 && <Button size="sm" onClick={resumeAll}>Let all {c.paused} paused continue</Button>}
+              <button className="text-sm text-slate-500 flex items-center gap-1" onClick={load}><RefreshCw className="h-3 w-3" />Updates every 30 s</button>
+            </div>
           </div>
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-slate-500 text-left">
@@ -293,6 +348,9 @@ const ExamLinkView: React.FC<{ code: string; onBack: () => void }> = ({ code, on
                   <td className="px-4 py-2 text-right">
                     {s.status === 'paused' && s.attemptId && (
                       <Button size="sm" onClick={() => resume(s.attemptId!)}>Let continue</Button>
+                    )}
+                    {(s.status === 'in_progress' || s.status === 'paused') && s.attemptId && (
+                      <button className="ml-2 text-xs text-blue-600 hover:underline" onClick={() => extraTime(s.attemptId!, s.rollNo)}>+ time</button>
                     )}
                   </td>
                 </tr>
@@ -396,6 +454,8 @@ export const ExamDay: React.FC = () => {
   const [rosterText, setRosterText] = useState('');
   const [openNow, setOpenNow] = useState(false);
   const [showResult, setShowResult] = useState(false);
+  const [useCamera, setUseCamera] = useState(false);
+  const [autoResume, setAutoResume] = useState(true);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -472,6 +532,9 @@ export const ExamDay: React.FC = () => {
         roster,
         openNow,
         showResultToStudent: showResult,
+        cameraEnabled: useCamera,
+        autoResumeSeconds: autoResume ? 60 : 0,
+        autoCheckCode: true,
       });
       toast(res.roster.total ? `Exam created with ${res.roster.total} students.` : 'Exam created. Any roll number can enter.', 'success');
       navigate(`${base}/exam-day/${res.code}`);
@@ -647,6 +710,14 @@ export const ExamDay: React.FC = () => {
               <label className="flex items-center gap-2 text-sm text-slate-700">
                 <input type="checkbox" checked={showResult} onChange={(e) => setShowResult(e.target.checked)} />
                 Show students their score after they submit
+              </label>
+              <label className="flex items-center gap-2 text-sm text-slate-700">
+                <input type="checkbox" checked={useCamera} onChange={(e) => setUseCamera(e.target.checked)} />
+                Use the camera (only notes when a student steps away; never counts as a warning)
+              </label>
+              <label className="flex items-center gap-2 text-sm text-slate-700">
+                <input type="checkbox" checked={autoResume} onChange={(e) => setAutoResume(e.target.checked)} />
+                A student paused at 3 warnings continues by themselves after 60 seconds
               </label>
             </div>
 

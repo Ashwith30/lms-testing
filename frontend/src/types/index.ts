@@ -126,6 +126,7 @@ export interface QuestionOption {
 export interface Question {
   id: string;
   questionBankId: string;
+  sampleTests?: { input: string; expected: string }[]; // coding: visible sample test cases
   type?: string;
   text?: string;
   mediaUrl?: string;
@@ -176,6 +177,9 @@ export interface AttemptPaperState {
   pauseAt?: number;
   submitAt?: number;
   flagged?: boolean;
+  pausedAt?: string | null;
+  autoResumeSeconds?: number;
+  cameraEnabled?: boolean;
 }
 
 export interface AttemptPaper extends AttemptPaperState {
@@ -228,6 +232,9 @@ export interface TestSettings {
   negativeMarkValue?: number | null; // marks deducted per wrong answer when negative marking is on (default: a quarter of the question's marks)
   strikePauseAt?: number; // proctoring strike that pauses the test for review (default 3)
   strikeSubmitAt?: number; // proctoring strike that auto-submits the test (default 5)
+  cameraEnabled?: boolean; // camera proctoring; missing = on (older exams)
+  autoResumeSeconds?: number; // a paused test resumes by itself after this many seconds (0 = wait for trainer)
+  autoCheckCode?: boolean; // coding answers are run against hidden test cases after submit
 }
 
 export interface Test {

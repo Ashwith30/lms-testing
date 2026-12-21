@@ -385,8 +385,10 @@ export const TestAttempt = () => {
     init();
   }, [id, queryScheduleId, user, navigate, toast]);
 
-  // 4. Initialize Camera & AI Vision Model Loop (runs once on mount)
+  // 4. Initialize Camera & AI Vision Model Loop (once the test is loaded, and only if the exam uses the camera)
+  const cameraWanted = test ? test.settings?.cameraEnabled !== false : null;
   useEffect(() => {
+    if (cameraWanted !== true) return;
     let isMounted = true;
 
     const startCameraAndAI = async () => {
@@ -479,7 +481,7 @@ export const TestAttempt = () => {
       isMounted = false;
       stopAllMediaTracks();
     };
-  }, [stopAllMediaTracks]);
+  }, [stopAllMediaTracks, cameraWanted]);
 
   // Ensure video element receives stream whenever attempt loads and DOM mounts
   useEffect(() => {
@@ -514,6 +516,29 @@ export const TestAttempt = () => {
       console.warn('State refresh failed:', err);
     }
   }, []);
+
+  // Paused with auto-resume: count down, then ask the server (which resumes it on that poll)
+  const [resumeCountdown, setResumeCountdown] = useState<number | null>(null);
+  const localPauseStartRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!isPaused) {
+      localPauseStartRef.current = null;
+      setResumeCountdown(null);
+      return;
+    }
+    if (localPauseStartRef.current === null) localPauseStartRef.current = Date.now();
+    const wait = paperState?.autoResumeSeconds ?? 0;
+    if (!wait) return;
+    const tick = () => {
+      const start = paperState?.pausedAt ? Date.parse(paperState.pausedAt) - serverOffsetMsRef.current : localPauseStartRef.current!;
+      const left = Math.max(0, Math.ceil(wait - (Date.now() - start) / 1000));
+      setResumeCountdown(left);
+      if (left === 0) refreshPaperState();
+    };
+    tick();
+    const t = window.setInterval(tick, 1000);
+    return () => window.clearInterval(t);
+  }, [isPaused, paperState?.autoResumeSeconds, paperState?.pausedAt, refreshPaperState]);
 
   // Poll the server: quickly while paused (to notice the trainer resuming), slowly otherwise
   useEffect(() => {
@@ -1061,6 +1086,21 @@ export const TestAttempt = () => {
                       className="mt-4 max-h-72 rounded-xl border border-slate-200 object-contain bg-slate-50"
                     />
                   )}
+                  {(currentQ.sampleTests ?? []).map((t, i) => (
+                    <div key={i} className="mt-4 grid grid-cols-2 gap-2 text-xs">
+                      <div>
+                        <div className="font-semibold text-slate-600 mb-1">Sample input</div>
+                        <pre className="rounded-lg bg-slate-100 border border-slate-200 p-2 font-mono whitespace-pre-wrap">{t.input || '(none)'}</pre>
+                      </div>
+                      <div>
+                        <div className="font-semibold text-slate-600 mb-1">Expected output</div>
+                        <pre className="rounded-lg bg-slate-100 border border-slate-200 p-2 font-mono whitespace-pre-wrap">{t.expected}</pre>
+                      </div>
+                    </div>
+                  ))}
+                  {(currentQ.sampleTests ?? []).length > 0 && (
+                    <p className="mt-2 text-xs text-slate-500">Your code is also checked on hidden test cases after you submit. Read input from standard input and print only the answer.</p>
+                  )}
                 </div>
                 <CodeWorkspace
                   attemptId={attempt.id}
@@ -1069,6 +1109,7 @@ export const TestAttempt = () => {
                   value={currentAnswer?.textAnswer ?? ''}
                   onChange={(v) => handleTextAnswerChange(currentQ.id, v)}
                   disabled={isPaused}
+                  samples={currentQ.sampleTests ?? []}
                 />
               </div>
             )}
@@ -1231,7 +1272,13 @@ export const TestAttempt = () => {
               </div>
             )}
             <div className="p-4 sm:p-5 space-y-6">
-            {/* Live Camera & AI Detection Widget */}
+            {/* Live Camera & AI Detection Widget (only when the exam uses the camera) */}
+            {test.settings?.cameraEnabled === false ? (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 space-y-1">
+                <div className="flex justify-between"><span>Warnings</span><strong>{violations} of {maxViolations}</strong></div>
+                <div className="flex justify-between"><span>Answers saved</span><strong>{syncStatus === 'offline' ? 'Offline: saved on this computer' : syncStatus === 'syncing' ? 'Saving…' : 'Yes'}</strong></div>
+              </div>
+            ) : (
             <ProctoringOverlay
               videoRef={videoRef}
               stream={stream}
@@ -1245,6 +1292,7 @@ export const TestAttempt = () => {
               isAiReady={isAiReady}
               lastAnalysisTime={lastAnalysisTime}
             />
+            )}
 
             {/* Question Palette */}
             {test.settings.enablePalette && (
@@ -1348,8 +1396,10 @@ export const TestAttempt = () => {
             </div>
             <h2 className="text-2xl font-black mb-2">Your test is paused</h2>
             <p className="text-slate-300 text-sm mb-6 leading-relaxed">
-              You reached {pauseAt} strikes, so your test has been paused and sent to your trainer for review.
-              Stay on this page. It continues automatically when your trainer resumes it, and the time you spend waiting is given back.
+              You reached {pauseAt} warnings for leaving the test, so it is paused.
+              {(paperState?.autoResumeSeconds ?? 0) > 0
+                ? <> Stay on this page: it continues by itself in about {resumeCountdown ?? paperState?.autoResumeSeconds} seconds, and the waiting time is given back.</>
+                : <> Stay on this page. It continues when your invigilator resumes it, and the waiting time is given back.</>}
             </p>
             <div className="bg-slate-800/80 border border-slate-700 rounded-xl p-4 text-sm">
               Strikes: <strong>{violations}</strong>. At {maxViolations} strikes the test is submitted automatically.

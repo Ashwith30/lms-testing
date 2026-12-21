@@ -25,6 +25,9 @@ export interface ExamLinkSummary {
   totalMarks: number;
   rosterCount: number;
   openEntry?: boolean;
+  cameraEnabled?: boolean;
+  autoResumeSeconds?: number;
+  autoCheckCode?: boolean;
   createdAt: string;
 }
 
@@ -65,6 +68,9 @@ export interface CreateExamPayload {
   roster: RosterEntry[];
   openNow: boolean;
   showResultToStudent: boolean;
+  cameraEnabled?: boolean;
+  autoResumeSeconds?: number;
+  autoCheckCode?: boolean;
 }
 
 export interface OpenExamInfo {
@@ -103,6 +109,11 @@ export const examDayService = {
   checkCode: async (code: string, opts: { restart?: boolean; applyMarks?: boolean }): Promise<{ checked: number; remaining: number; submittedAttempts: number; error: string | null }> =>
     (await api.post(`/exam-day/links/${code}/check-code`, opts, { timeout: 120000 })).data,
   setOpenEntry: async (code: string, openEntry: boolean): Promise<ExamLinkSummary> => (await api.post(`/exam-day/links/${code}/open-entry`, { openEntry })).data,
+  updateSettings: async (code: string, settings: { cameraEnabled?: boolean; autoResumeSeconds?: number; autoCheckCode?: boolean }): Promise<ExamLinkSummary> =>
+    (await api.post(`/exam-day/links/${code}/settings`, settings)).data,
+  giveExtraTime: async (code: string, attemptId: string, minutes: number): Promise<{ attemptId: string; expiresAt: string }> =>
+    (await api.post(`/exam-day/links/${code}/extra-time`, { attemptId, minutes })).data,
+  resumeAll: async (code: string): Promise<{ resumed: number }> => (await api.post(`/exam-day/links/${code}/resume-all`)).data,
   setOpen: async (code: string, isOpen: boolean): Promise<ExamLinkSummary> => (await api.post(`/exam-day/links/${code}/open`, { isOpen })).data,
   downloadResults: async (code: string, filename: string) => {
     const res = await api.get(`/exam-day/links/${code}/results.csv`, { responseType: 'blob' });
@@ -129,7 +140,19 @@ export interface CodeRunResult {
   memory?: number | null;
 }
 
+export interface SampleCaseResult {
+  case: number;
+  passed: boolean;
+  input: string;
+  expected: string;
+  output: string;
+  status: string;
+  error: string;
+}
+
 export const codeService = {
+  runSamples: async (attemptId: string, questionId: string, language: string, source: string): Promise<{ passed: number; total: number; cases: SampleCaseResult[] }> =>
+    (await api.post('/code/run-samples', { attemptId, questionId, language, source })).data,
   getLanguages: async (): Promise<{ enabled: boolean; languages: { value: string; label: string }[] }> =>
     (await api.get('/code/languages')).data,
   run: async (language: string, source: string, stdin: string): Promise<CodeRunResult> =>
