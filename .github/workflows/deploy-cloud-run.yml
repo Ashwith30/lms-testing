@@ -86,7 +86,7 @@ jobs:
             --cpu=1 \
             --memory=1Gi \
             --min-instances=1 \
-            --max-instances=15 \
+            --max-instances=10 \
             --concurrency=40 \
             --add-cloudsql-instances="${CLOUD_SQL_CONNECTION_NAME}" \
             --set-secrets="DATABASE_URL=LMS_DATABASE_URL:latest,JWT_SECRET_KEY=LMS_JWT_SECRET_KEY:latest" \

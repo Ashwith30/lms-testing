@@ -32,9 +32,12 @@ import exam_engine
 from database import SessionLocal
 
 # Ensure models are created, and add columns introduced after a database was first made
-models.Base.metadata.create_all(bind=engine)
 from schema_sync import ensure_exam_engine_columns
-ensure_exam_engine_columns(engine)
+try:
+    models.Base.metadata.create_all(bind=engine)
+    ensure_exam_engine_columns(engine)
+except Exception as exc:  # a busy database must not stop the server from starting
+    print(f"[Startup] Schema check skipped: {exc}")
 
 logger = logging.getLogger("lms.sweeper")
 SWEEP_INTERVAL_SECONDS = int(os.getenv("ATTEMPT_SWEEP_INTERVAL_SECONDS", "60"))
