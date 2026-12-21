@@ -353,22 +353,29 @@ def record_attempt_creation_event(user_id: str, db: Session):
     record_event(db, key=f"user:{user_id}", scope="attempt_create")
 
 
+_sync_memory: "dict[str, list[float]]" = {}
+_sync_memory_lock = __import__("threading").Lock()
+
+
 def check_sync_answer_rate_limit(attempt_id: str, db: Session):
-    """Rate limit telemetry answer synchronization: Max 120 syncs per minute per attempt.
-    Allows rapid legitimate exam answers/telemetry while preventing automated flood DoS.
+    """Rate limit answer syncs: Max 120 per minute per attempt.
+    Kept in memory per server (not in the database): during a big exam the extra
+    database write and count on every save was a large share of the load.
     """
-    recent = count_recent_events(
-        db,
-        key=f"attempt:{attempt_id}",
-        scope="sync_answer",
-        window_seconds=SYNC_WINDOW
-    )
-    if recent >= MAX_SYNC_PER_ATTEMPT:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Sync rate limit exceeded. Please wait a moment before syncing again."
-        )
-    record_event(db, key=f"attempt:{attempt_id}", scope="sync_answer")
+    now = time.time()
+    cutoff = now - SYNC_WINDOW
+    with _sync_memory_lock:
+        if len(_sync_memory) > 20000:
+            _sync_memory.clear()
+        hits = [t for t in _sync_memory.get(attempt_id, []) if t >= cutoff]
+        if len(hits) >= MAX_SYNC_PER_ATTEMPT:
+            _sync_memory[attempt_id] = hits
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Sync rate limit exceeded. Please wait a moment before syncing again."
+            )
+        hits.append(now)
+        _sync_memory[attempt_id] = hits
 
 
 def check_snapshot_upload_rate_limit(attempt_id: str, db: Session):

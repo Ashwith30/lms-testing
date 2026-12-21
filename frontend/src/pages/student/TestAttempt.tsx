@@ -23,6 +23,8 @@ import { SubmitAnalysisModal } from '../../components/student/SubmitAnalysisModa
 import { DetectedObject } from '@tensorflow-models/coco-ssd';
 import pLogoWatermark from '../../assets/p-logo-transparent-bg.png';
 
+const SNAPSHOTS_ENABLED = false;
+
 export const TestAttempt = () => {
   const { id } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
@@ -222,7 +224,8 @@ export const TestAttempt = () => {
     const attemptId = attemptRef.current.id;
 
     let snapshotUrl: string | undefined;
-    if (!isCameraEvent && videoRef.current && navigator.onLine) {
+    // Snapshot uploads are off: they added a lot of server load during large exams
+    if (SNAPSHOTS_ENABLED && !isCameraEvent && videoRef.current && navigator.onLine) {
       try {
         const blob = await captureVideoSnapshotBlob(videoRef.current);
         if (blob) snapshotUrl = await uploadSnapshotFile(attemptId, blob);

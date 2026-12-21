@@ -150,7 +150,7 @@ app.include_router(code_router.router)
 
 @app.get("/health")
 @app.get("/api/health")
-def health_check():
+async def health_check():
     return {"status": "ok", "timestamp": models.get_utc_now()}
 
 @app.get("/api/admin-count-check")

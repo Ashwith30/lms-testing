@@ -76,7 +76,7 @@ const ExamLinkView: React.FC<{ code: string; onBack: () => void }> = ({ code, on
 
   useEffect(() => {
     load();
-    const t = setInterval(load, 10000);
+    const t = setInterval(load, 30000);
     return () => clearInterval(t);
   }, [load]);
 
