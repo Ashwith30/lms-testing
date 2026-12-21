@@ -7,7 +7,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { Test, Question, Attempt, ViolationLog, ViolationType, AttemptPaperState, ViolationResult } from '../../types';
 import { Logo } from '../../components/ui/Logo';
-import { CodeRunner } from '../../components/student/CodeRunner';
+import { CodeWorkspace } from '../../components/student/CodeWorkspace';
 import { useMalpracticeLockdown } from '../../hooks/useMalpracticeLockdown';
 import { useDeviceDetection } from '../../hooks/useDeviceDetection';
 import { 
@@ -1006,7 +1006,7 @@ export const TestAttempt = () => {
       <div className="flex-1 flex overflow-hidden">
         {/* Left: Question Area */}
         <div className="flex-1 flex flex-col bg-white border-r border-slate-200 overflow-y-auto">
-          <div className="p-4 sm:p-6 lg:p-8 max-w-4xl mx-auto w-full">
+          <div className={`p-4 sm:p-6 lg:p-8 mx-auto w-full ${isCodingQ ? 'max-w-none' : 'max-w-4xl'}`}>
             {sections.length > 1 && (
               <div className="flex flex-wrap gap-2 mb-4">
                 {sections.map((sec) => {
@@ -1046,11 +1046,38 @@ export const TestAttempt = () => {
               </span>
             </div>
 
+            {isCodingQ && attempt && (
+              <div className="grid lg:grid-cols-2 gap-6 items-start">
+                <div className="lg:sticky lg:top-0 lg:max-h-[calc(100vh-180px)] lg:overflow-y-auto pr-1">
+                  <h2 className="text-base font-medium text-slate-900 whitespace-pre-wrap leading-relaxed">
+                    {currentQ.question}
+                  </h2>
+                  {(currentQ as any).mediaUrl && (
+                    <img
+                      src={(currentQ as any).mediaUrl}
+                      alt="Question illustration"
+                      className="mt-4 max-h-72 rounded-xl border border-slate-200 object-contain bg-slate-50"
+                    />
+                  )}
+                </div>
+                <CodeWorkspace
+                  attemptId={attempt.id}
+                  questionId={currentQ.id}
+                  questionText={currentQ.question}
+                  value={currentAnswer?.textAnswer ?? ''}
+                  onChange={(v) => handleTextAnswerChange(currentQ.id, v)}
+                  disabled={isPaused}
+                />
+              </div>
+            )}
+
+            {!(isCodingQ && attempt) && (
             <h2 className="text-base sm:text-xl font-medium text-slate-900 mb-4 sm:mb-6 whitespace-pre-wrap leading-relaxed">
               {currentQ.question}
             </h2>
+            )}
 
-            {(currentQ as any).mediaUrl && (
+            {!(isCodingQ && attempt) && (currentQ as any).mediaUrl && (
               <div className="mb-6">
                 <img
                   src={(currentQ as any).mediaUrl}
@@ -1078,7 +1105,7 @@ export const TestAttempt = () => {
               </div>
             )}
 
-            {currentType === 'SUBJECTIVE' && (
+            {currentType === 'SUBJECTIVE' && !(isCodingQ && attempt) && (
               <div>
                 <label htmlFor={`wr-${currentQ.id}`} className="block text-sm font-medium text-slate-600 mb-2">{isCodingQ ? 'Your code' : 'Your answer'}</label>
                 <textarea
@@ -1102,15 +1129,6 @@ export const TestAttempt = () => {
                   className={`w-full rounded-xl border-2 border-slate-200 focus:border-blue-600 focus:outline-none px-4 py-3 ${isCodingQ ? 'font-mono text-sm leading-6' : 'text-base leading-relaxed'}`}
                   placeholder={isCodingQ ? 'Write your program here. Tab indents. It saves as you type.' : 'Write your answer here. It saves as you type.'}
                 />
-                {isCodingQ && attempt && (
-                  <CodeRunner
-                    attemptId={attempt.id}
-                    questionId={currentQ.id}
-                    questionText={currentQ.question}
-                    source={currentAnswer?.textAnswer ?? ''}
-                    disabled={isPaused}
-                  />
-                )}
                 <p className="mt-1 text-xs text-slate-400 text-right">
                   {(currentAnswer?.textAnswer ?? '').trim() ? (currentAnswer?.textAnswer ?? '').trim().split(/\s+/).length : 0} words
                 </p>

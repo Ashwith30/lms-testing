@@ -95,8 +95,10 @@ export const useMalpracticeLockdown = ({
     // 6. Text Selection & Drag-and-Drop
     const handleSelectStart = (e: Event) => {
       // Allow selection inside normal text inputs if any, otherwise block
-      const target = e.target as HTMLElement;
-      if (target.tagName !== 'INPUT' && target.tagName !== 'TEXTAREA') {
+      const node = e.target as Node | null;
+      const target = (node && node.nodeType === 1 ? node : node?.parentElement) as HTMLElement | null;
+      const inEditor = !!target && (target.isContentEditable || !!target.closest?.('.cm-editor'));
+      if (target && target.tagName !== 'INPUT' && target.tagName !== 'TEXTAREA' && !inEditor) {
         e.preventDefault();
       }
     };
@@ -107,8 +109,9 @@ export const useMalpracticeLockdown = ({
 
     // 7. Clipboard Actions
     const isAnswerField = (target: EventTarget | null) => {
-      const el = target as HTMLElement | null;
-      return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+      const node = target as Node | null;
+      const el = (node && node.nodeType === 1 ? node : (node as Node | null)?.parentElement) as HTMLElement | null;
+      return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable || !!el.closest?.('.cm-editor'));
     };
 
     const handleCopy = (e: ClipboardEvent) => {
