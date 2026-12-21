@@ -27,7 +27,8 @@ DEFAULT_STRIKE_SUBMIT_AT = 5
 STRIKE_DEBOUNCE_SECONDS = 3
 # Guesses that misfire on normal setups (browser zoom, docked dev tools, wide scrollbars): logged for
 # the invigilator but never counted as strikes. Every clear cheating signal still counts.
-LOG_ONLY_VIOLATIONS = {"SIDE_PANEL_SUSPECTED"}
+# Camera checks are log-only (2026-12-21): lab cameras are unreliable, so they never strike, pause or submit.
+LOG_ONLY_VIOLATIONS = {"SIDE_PANEL_SUSPECTED", "FACE_MISSING", "MULTIPLE_FACES", "PHONE_DETECTED", "CAMERA_DENIED", "CAMERA_OFF"}
 MAX_TEXT_ANSWER_LENGTH = 20000
 MAX_VIOLATION_LOGS_STORED = 200
 # A paused attempt nobody resumes is auto-submitted this long after its schedule closes
