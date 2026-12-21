@@ -51,6 +51,13 @@ export const ProctoringSetupModal: React.FC<ProctoringSetupModalProps> = ({
 
     const setupCameraAndAI = async () => {
       setIsInitializing(true);
+      // If the camera never answers (blocked by lab policy, busy, missing), don't hold the student here.
+      const cameraTimeout = setTimeout(() => {
+        if (isMounted && !streamRef.current) {
+          setCameraPermission(prev => (prev === 'pending' ? 'denied' : prev));
+          setIsInitializing(false);
+        }
+      }, 8000);
       try {
         const mediaStream = await navigator.mediaDevices.getUserMedia({
           video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
@@ -96,6 +103,7 @@ export const ProctoringSetupModal: React.FC<ProctoringSetupModalProps> = ({
         console.error('Camera access error:', err);
         if (isMounted) setCameraPermission('denied');
       } finally {
+        clearTimeout(cameraTimeout);
         if (isMounted) setIsInitializing(false);
       }
     };
@@ -170,7 +178,7 @@ export const ProctoringSetupModal: React.FC<ProctoringSetupModalProps> = ({
                 {cameraPermission === 'denied' && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center text-rose-400 text-xs">
                     <AlertTriangle className="h-6 w-6 mb-1" />
-                    Camera access denied. Please allow camera access in your browser settings to proceed.
+                    Camera not available. Allow camera access if you can, or tick the box below and continue without it.
                   </div>
                 )}
                 {isInitializing && cameraPermission !== 'denied' && (
@@ -257,10 +265,10 @@ export const ProctoringSetupModal: React.FC<ProctoringSetupModalProps> = ({
           <Button
             variant="primary"
             onClick={handleStartExam}
-            disabled={cameraPermission !== 'granted' || !agreed}
+            disabled={cameraPermission === 'pending' || !agreed}
             className="bg-blue-600 hover:bg-blue-700 px-6 font-bold w-full sm:w-auto"
           >
-            Launch {isTouchDevice ? 'Exam' : 'Secure Exam'} ({durationMinutes}m)
+            {cameraPermission === 'denied' ? 'Continue without camera' : `Launch ${isTouchDevice ? 'Exam' : 'Secure Exam'}`} ({durationMinutes}m)
           </Button>
         </div>
       </div>
