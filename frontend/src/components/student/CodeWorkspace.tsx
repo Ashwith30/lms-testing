@@ -103,7 +103,7 @@ export const CodeWorkspace: React.FC<Props> = ({ attemptId, questionId, question
   const ok = result?.status === 'Accepted';
 
   return (
-    <div className="space-y-3" data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false">
+    <div className="space-y-2" data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false">
       <div className="flex flex-wrap items-center gap-2">
         <select
           className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium"
@@ -130,7 +130,7 @@ export const CodeWorkspace: React.FC<Props> = ({ attemptId, questionId, question
       <div className="rounded-xl border-2 border-slate-200 overflow-hidden focus-within:border-blue-600">
         <CodeMirror
           value={value}
-          height="420px"
+          height="max(240px, calc(100vh - 420px))"
           extensions={extensions}
           editable={!disabled}
           onChange={(v) => onChange(v)}
@@ -155,7 +155,7 @@ export const CodeWorkspace: React.FC<Props> = ({ attemptId, questionId, question
         <div>
           <label className="text-xs font-medium text-slate-600">Input (stdin)</label>
           <textarea
-            className="w-full h-28 mt-1 rounded-lg border border-slate-300 p-2 font-mono text-xs"
+            className="w-full h-20 mt-1 rounded-lg border border-slate-300 p-2 font-mono text-xs"
             value={stdin}
             disabled={disabled}
             spellCheck={false}
@@ -166,7 +166,7 @@ export const CodeWorkspace: React.FC<Props> = ({ attemptId, questionId, question
           <label className="text-xs font-medium text-slate-600">
             Result {result && <span className={ok ? 'text-green-700' : 'text-red-600'}>· {result.status}{result.time ? ` · ${result.time}s` : ''}</span>}
           </label>
-          <pre className="w-full h-28 mt-1 overflow-auto rounded-lg border border-slate-300 bg-slate-900 text-slate-100 p-2 font-mono text-xs whitespace-pre-wrap">
+          <pre className="w-full h-20 mt-1 overflow-auto rounded-lg border border-slate-300 bg-slate-900 text-slate-100 p-2 font-mono text-xs whitespace-pre-wrap">
             {error ? <span className="text-red-300">{error}</span> : output}
           </pre>
         </div>

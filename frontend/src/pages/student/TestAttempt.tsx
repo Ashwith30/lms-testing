@@ -1006,7 +1006,7 @@ export const TestAttempt = () => {
       <div className="flex-1 flex overflow-hidden">
         {/* Left: Question Area */}
         <div className="flex-1 flex flex-col bg-white border-r border-slate-200 overflow-y-auto">
-          <div className={`p-4 sm:p-6 lg:p-8 mx-auto w-full ${isCodingQ ? 'max-w-none' : 'max-w-4xl'}`}>
+          <div className={`mx-auto w-full ${isCodingQ ? 'max-w-none p-3 sm:p-4' : 'max-w-4xl p-4 sm:p-6 lg:p-8'}`}>
             {sections.length > 1 && (
               <div className="flex flex-wrap gap-2 mb-4">
                 {sections.map((sec) => {
@@ -1047,8 +1047,8 @@ export const TestAttempt = () => {
             </div>
 
             {isCodingQ && attempt && (
-              <div className="grid lg:grid-cols-2 gap-6 items-start">
-                <div className="lg:sticky lg:top-0 lg:max-h-[calc(100vh-180px)] lg:overflow-y-auto pr-1">
+              <div className="grid lg:grid-cols-2 gap-4 items-start">
+                <div className="lg:sticky lg:top-0 lg:max-h-[calc(100vh-260px)] lg:overflow-y-auto pr-1">
                   <h2 className="text-base font-medium text-slate-900 whitespace-pre-wrap leading-relaxed">
                     {currentQ.question}
                   </h2>
