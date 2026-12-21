@@ -7,6 +7,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { Test, Question, Attempt, ViolationLog, ViolationType, AttemptPaperState, ViolationResult } from '../../types';
 import { Logo } from '../../components/ui/Logo';
+import { CodeRunner } from '../../components/student/CodeRunner';
 import { useMalpracticeLockdown } from '../../hooks/useMalpracticeLockdown';
 import { useDeviceDetection } from '../../hooks/useDeviceDetection';
 import { 
@@ -885,6 +886,7 @@ export const TestAttempt = () => {
   const currentAnswer = attempt.answers[currentQ.id];
   const currentType = (currentQ.type || 'MCQ').toUpperCase();
   const isTextQuestion = currentType === 'FILL_BLANK' || currentType === 'SUBJECTIVE';
+  const isCodingQ = currentType === 'SUBJECTIVE' && /cod|program/i.test(`${currentQ?.category ?? ''} ${currentQ?.sectionTitle ?? ''}`);
   const hasCurrentAnswer = !!currentAnswer?.selectedOption || !!currentAnswer?.textAnswer?.trim();
   const sections = paperState.sections || [];
   const currentSection = sections[currentSectionIdx];
@@ -1078,18 +1080,37 @@ export const TestAttempt = () => {
 
             {currentType === 'SUBJECTIVE' && (
               <div>
-                <label htmlFor={`wr-${currentQ.id}`} className="block text-sm font-medium text-slate-600 mb-2">Your answer</label>
+                <label htmlFor={`wr-${currentQ.id}`} className="block text-sm font-medium text-slate-600 mb-2">{isCodingQ ? 'Your code' : 'Your answer'}</label>
                 <textarea
                   id={`wr-${currentQ.id}`}
-                  rows={10}
-                  spellCheck
-                  maxLength={20000}
+                  rows={isCodingQ ? 16 : 10}
+                  spellCheck={!isCodingQ}
+                  maxLength={isCodingQ ? 50000 : 20000}
                   disabled={isPaused}
                   value={currentAnswer?.textAnswer ?? ''}
                   onChange={(e) => handleTextAnswerChange(currentQ.id, e.target.value)}
-                  className="w-full rounded-xl border-2 border-slate-200 focus:border-blue-600 focus:outline-none px-4 py-3 text-base leading-relaxed"
-                  placeholder="Write your answer here. It saves as you type."
+                  onKeyDown={(e) => {
+                    if (!isCodingQ || e.key !== 'Tab' || e.shiftKey) return;
+                    e.preventDefault();
+                    const el = e.currentTarget;
+                    const start = el.selectionStart;
+                    const end = el.selectionEnd;
+                    const value = el.value.slice(0, start) + '    ' + el.value.slice(end);
+                    handleTextAnswerChange(currentQ.id, value);
+                    requestAnimationFrame(() => { el.selectionStart = el.selectionEnd = start + 4; });
+                  }}
+                  className={`w-full rounded-xl border-2 border-slate-200 focus:border-blue-600 focus:outline-none px-4 py-3 ${isCodingQ ? 'font-mono text-sm leading-6' : 'text-base leading-relaxed'}`}
+                  placeholder={isCodingQ ? 'Write your program here. Tab indents. It saves as you type.' : 'Write your answer here. It saves as you type.'}
                 />
+                {isCodingQ && attempt && (
+                  <CodeRunner
+                    attemptId={attempt.id}
+                    questionId={currentQ.id}
+                    questionText={currentQ.question}
+                    source={currentAnswer?.textAnswer ?? ''}
+                    disabled={isPaused}
+                  />
+                )}
                 <p className="mt-1 text-xs text-slate-400 text-right">
                   {(currentAnswer?.textAnswer ?? '').trim() ? (currentAnswer?.textAnswer ?? '').trim().split(/\s+/).length : 0} words
                 </p>

@@ -16,6 +16,7 @@ import {
   RosterEntry,
 } from '../../services/examDayService';
 import { testService } from '../../services/testService';
+import { codeService } from '../../services/examDayService';
 
 const errorText = (e: unknown, fallback: string) =>
   (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail || fallback;
@@ -246,6 +247,56 @@ const ExamLinkView: React.FC<{ code: string; onBack: () => void }> = ({ code, on
   );
 };
 
+const CodeRunnerSettings: React.FC<{ isAdmin: boolean }> = ({ isAdmin }) => {
+  const { toast } = useToast();
+  const [status, setStatus] = useState<{ enabled: boolean; fromEnvironment: boolean } | null>(null);
+  const [key, setKey] = useState('');
+  const [saving, setSaving] = useState(false);
+  useEffect(() => { codeService.getRunner().then(setStatus).catch(() => undefined); }, []);
+  if (!status) return null;
+  const save = async () => {
+    setSaving(true);
+    try {
+      await codeService.setRunnerKey(key.trim());
+      setKey('');
+      setStatus({ ...status, enabled: true });
+      toast('Code runner is on. Students can now run their code.', 'success');
+    } catch (e) {
+      toast(errorText(e, 'That key did not work.'), 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <Card>
+      <CardContent className="p-5 space-y-3">
+        <div className="flex items-center justify-between">
+          <p className="font-medium text-slate-800">Run code for coding questions (Judge0)</p>
+          <span className={`text-xs px-2 py-1 rounded ${status.enabled ? 'bg-green-100 text-green-700' : 'bg-slate-100 text-slate-600'}`}>
+            {status.enabled ? 'On' : 'Off'}
+          </span>
+        </div>
+        <p className="text-sm text-slate-500">
+          When on, students see a Run button under each coding question. The key stays on the server and is never shown to students.
+        </p>
+        {isAdmin && !status.fromEnvironment && (
+          <div className="flex flex-wrap gap-2">
+            <Input
+              type="password"
+              className="flex-1 min-w-[260px]"
+              placeholder={status.enabled ? 'Paste a new RapidAPI Judge0 key to replace it' : 'Paste your RapidAPI Judge0 key'}
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+              autoComplete="off"
+            />
+            <Button onClick={save} disabled={saving || key.trim().length < 10}>{saving ? 'Checking…' : 'Save & test key'}</Button>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+};
+
 // ---------------------------------------------------------------------------
 // Create flow: pick batch → setup + roster → link
 // ---------------------------------------------------------------------------
@@ -401,6 +452,8 @@ export const ExamDay: React.FC = () => {
               <p className="text-slate-500">No question banks available yet. Add one under Question Banks first.</p>
             )}
           </div>
+
+          <CodeRunnerSettings isAdmin={user?.role === 'admin'} />
 
           {links.length > 0 && (
             <Card>

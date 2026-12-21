@@ -25,6 +25,9 @@ DEFAULT_STRIKE_PAUSE_AT = 3
 DEFAULT_STRIKE_SUBMIT_AT = 5
 # Events closer together than this count as one strike (Alt+Tab fires blur + visibility + fullscreen at once)
 STRIKE_DEBOUNCE_SECONDS = 3
+# Guesses that misfire on normal setups (browser zoom, docked dev tools, wide scrollbars): logged for
+# the invigilator but never counted as strikes. Every clear cheating signal still counts.
+LOG_ONLY_VIOLATIONS = {"SIDE_PANEL_SUSPECTED"}
 MAX_TEXT_ANSWER_LENGTH = 20000
 MAX_VIOLATION_LOGS_STORED = 200
 # A paused attempt nobody resumes is auto-submitted this long after its schedule closes
@@ -496,7 +499,7 @@ def record_violation(
     reason = (reason or "").strip()[:500]
     severity = (severity or "high").strip().lower()[:20]
 
-    counted = att.status == "in_progress"
+    counted = att.status == "in_progress" and v_type not in LOG_ONLY_VIOLATIONS
     last = models.parse_utc_iso(att.lastStrikeAt) if att.lastStrikeAt else None
     if counted and last and (now - last).total_seconds() < STRIKE_DEBOUNCE_SECONDS:
         counted = False

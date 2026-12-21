@@ -108,3 +108,22 @@ export const examDayService = {
   getOpenExam: async (code: string): Promise<OpenExamInfo> => (await api.get(`/open-exam/${code}`)).data,
   enterOpenExam: async (code: string, rollNo: string) => (await api.post(`/open-exam/${code}/enter`, { rollNo })).data,
 };
+
+export interface CodeRunResult {
+  status: string;
+  stdout: string;
+  stderr: string;
+  compileOutput: string;
+  message: string;
+  time?: string | null;
+  memory?: number | null;
+}
+
+export const codeService = {
+  getLanguages: async (): Promise<{ enabled: boolean; languages: { value: string; label: string }[] }> =>
+    (await api.get('/code/languages')).data,
+  run: async (language: string, source: string, stdin: string): Promise<CodeRunResult> =>
+    (await api.post('/code/run', { language, source, stdin })).data,
+  getRunner: async (): Promise<{ enabled: boolean; fromEnvironment: boolean }> => (await api.get('/code/runner')).data,
+  setRunnerKey: async (apiKey: string): Promise<{ enabled: boolean }> => (await api.put('/code/runner', { apiKey })).data,
+};

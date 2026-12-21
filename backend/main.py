@@ -25,7 +25,8 @@ from routers import (
     materials_router,
     notifications_router,
     exam_router,
-    exam_day_router
+    exam_day_router,
+    code_router
 )
 import exam_engine
 from database import SessionLocal
@@ -138,6 +139,7 @@ app.include_router(materials_router.router)
 app.include_router(notifications_router.router)
 app.include_router(exam_router.router)
 app.include_router(exam_day_router.router)
+app.include_router(code_router.router)
 
 @app.get("/health")
 @app.get("/api/health")
