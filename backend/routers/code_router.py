@@ -166,3 +166,60 @@ def clear_runner_key(
     db.query(models.AppSetting).filter(models.AppSetting.key == SETTING_KEY).delete()
     db.commit()
     return {"enabled": bool(_get_key(db))}
+
+
+class SamplesRequest(BaseModel):
+    attemptId: str
+    questionId: str
+    language: str
+    source: str = Field(max_length=50000)
+
+
+@router.post("/code/run-samples")
+def run_samples(
+    req: SamplesRequest,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    """Run the student's code on the question's visible sample test cases and say which pass."""
+    import code_grading
+    import exam_engine
+    if req.language not in LANGUAGES:
+        raise HTTPException(status_code=400, detail="Choose a language.")
+    if not req.source.strip():
+        raise HTTPException(status_code=400, detail="Write some code first.")
+    att = db.query(models.Attempt).filter(models.Attempt.id == req.attemptId).first()
+    if not att or att.studentId != current_user.id:
+        raise HTTPException(status_code=404, detail="Attempt not found.")
+    if req.questionId not in exam_engine.plan_question_ids(att.questionPlan):
+        raise HTTPException(status_code=400, detail="This question is not in your test.")
+    q = db.query(models.Question).filter(models.Question.id == req.questionId).first()
+    samples = code_grading.parse_test_cases(q.explanation if q else None)[: exam_engine.SAMPLE_TEST_CASES]
+    if not samples:
+        raise HTTPException(status_code=400, detail="This question has no sample test cases.")
+    key = _get_key(db)
+    if not key:
+        raise HTTPException(status_code=503, detail="Running code is not switched on for this test.")
+    with _lock:
+        now = time.monotonic()
+        last = _last_run.get(current_user.id, 0)
+        if now - last < MIN_SECONDS_BETWEEN_RUNS:
+            raise HTTPException(status_code=429, detail="Please wait a few seconds between runs.")
+        _last_run[current_user.id] = now
+    source = code_grading.prepare_source(req.language, req.source)
+    cases = []
+    for i, (stdin, expected) in enumerate(samples):
+        r = run_on_judge0(key, req.language, source, stdin)
+        ok = r.get("status") == "Accepted" and code_grading.outputs_match(r.get("stdout", ""), expected)
+        cases.append({
+            "case": i + 1,
+            "passed": ok,
+            "input": stdin,
+            "expected": expected,
+            "output": r.get("stdout", ""),
+            "status": r.get("status", ""),
+            "error": (r.get("compileOutput") or r.get("stderr") or r.get("message") or "")[:4000],
+        })
+        if (r.get("status") or "").lower().startswith("compilation error"):
+            break
+    return {"passed": sum(1 for c in cases if c["passed"]), "total": len(samples), "cases": cases}

@@ -28,7 +28,12 @@ STRIKE_DEBOUNCE_SECONDS = 3
 # Guesses that misfire on normal setups (browser zoom, docked dev tools, wide scrollbars): logged for
 # the invigilator but never counted as strikes. Every clear cheating signal still counts.
 # Camera checks are log-only (2026-12-21): lab cameras are unreliable, so they never strike, pause or submit.
-LOG_ONLY_VIOLATIONS = {"SIDE_PANEL_SUSPECTED", "FACE_MISSING", "MULTIPLE_FACES", "PHONE_DETECTED", "CAMERA_DENIED", "CAMERA_OFF"}
+LOG_ONLY_VIOLATIONS = {
+    "SIDE_PANEL_SUSPECTED", "FACE_MISSING", "MULTIPLE_FACES", "PHONE_DETECTED", "CAMERA_DENIED", "CAMERA_OFF",
+    # Blocked actions are already stopped by the page, and lab PCs reload / have extra screens:
+    # log them for the invigilator but only real attempts to leave the test count as strikes.
+    "CONTEXT_MENU_BLOCKED", "SHORTCUT_BLOCKED", "PAGE_RELOAD", "MULTIPLE_SCREENS",
+}
 MAX_TEXT_ANSWER_LENGTH = 20000
 MAX_VIOLATION_LOGS_STORED = 200
 # A paused attempt nobody resumes is auto-submitted this long after its schedule closes
@@ -284,6 +289,17 @@ def section_states(att: models.Attempt, plan: Optional[Dict[str, Any]]) -> List[
     return out
 
 
+SAMPLE_TEST_CASES = 1  # coding: how many test cases students see; the rest stay hidden for scoring
+
+
+def _sample_tests(q: models.Question) -> List[Dict[str, str]]:
+    import code_grading
+    if not code_grading.is_coding_question(q):
+        return []
+    cases = code_grading.parse_test_cases(q.explanation)[:SAMPLE_TEST_CASES]
+    return [{"input": i, "expected": o} for i, o in cases]
+
+
 def render_paper_questions(db: Session, plan: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Sanitised questions in this student's order. Never includes answer keys."""
     entries = plan_entries(plan)
@@ -324,6 +340,7 @@ def render_paper_questions(db: Session, plan: Optional[Dict[str, Any]]) -> List[
             "sectionIndex": e["sectionIndex"],
             "sectionId": sec.get("id"),
             "sectionTitle": sec.get("title"),
+            "sampleTests": _sample_tests(q),
         })
     return out
 
@@ -604,6 +621,45 @@ def _refresh_summary(att: models.Attempt, auto_submitted: bool = False) -> None:
     att.proctoringSummary_json = json.dumps(summary)
 
 
+def camera_enabled(test: Optional[models.Test]) -> bool:
+    """Camera proctoring on/off per exam. Exams made before this setting keep the camera on."""
+    settings = test.settings if test else {}
+    value = settings.get("cameraEnabled")
+    return True if value is None else bool(value)
+
+
+def auto_resume_seconds(test: Optional[models.Test]) -> int:
+    """Seconds after which a paused attempt resumes by itself (0 = wait for a trainer)."""
+    settings = test.settings if test else {}
+    try:
+        return max(0, int(settings.get("autoResumeSeconds") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def maybe_auto_resume(db: Session, att: models.Attempt) -> bool:
+    """Resume a paused attempt once its exam's auto-resume wait has passed. Returns True if resumed."""
+    if att.status != "paused" or not att.pausedAt:
+        return False
+    wait = auto_resume_seconds(get_attempt_test(db, att))
+    paused_at = models.parse_utc_iso(att.pausedAt)
+    if not wait or not paused_at or (utc_now() - paused_at).total_seconds() < wait:
+        return False
+    resume_attempt(att)
+    att.flagReason = (att.flagReason or "") + " (resumed automatically)"
+    return True
+
+
+def give_extra_time(att: models.Attempt, minutes: int) -> None:
+    """Add minutes to a running attempt: the overall deadline and the current section both move."""
+    seconds = int(minutes) * 60
+    att.pausedSeconds = int(att.pausedSeconds or 0) + seconds
+    if att.sectionStartedAt:
+        started = models.parse_utc_iso(att.sectionStartedAt)
+        if started:
+            att.sectionStartedAt = (started + datetime.timedelta(seconds=seconds)).isoformat()
+
+
 def resume_attempt(att: models.Attempt, clear_flag: bool = False) -> None:
     """Trainer resumes a paused attempt; the time spent paused is given back."""
     now = utc_now()
@@ -639,6 +695,9 @@ def sweep_expired_attempts(db: Session, grace_seconds: int = 60) -> int:
     now = utc_now()
     closed = 0
     for att in db.query(models.Attempt).filter(models.Attempt.status.in_(ACTIVE_STATUSES)).all():
+        if att.status == "paused" and maybe_auto_resume(db, att):
+            db.commit()
+            continue
         if att.status == "paused":
             end = models.parse_utc_iso(att.schedule.endTime) if (att.schedule and att.schedule.endTime) else None
             if not end or now <= end + datetime.timedelta(minutes=PAUSED_ABANDON_GRACE_MINUTES):

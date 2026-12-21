@@ -63,15 +63,40 @@ async def _deadline_sweeper():
             logger.exception("Deadline sweeper run failed")
 
 
+CODE_CHECK_INTERVAL_SECONDS = int(os.getenv("CODE_CHECK_INTERVAL_SECONDS", "20"))
+
+
+def _code_check_once() -> int:
+    import code_autocheck
+    db = SessionLocal()
+    try:
+        return code_autocheck.run_batch(db)
+    finally:
+        db.close()
+
+
+async def _code_checker():
+    """Score submitted coding answers against hidden test cases, a few at a time."""
+    while True:
+        await asyncio.sleep(CODE_CHECK_INTERVAL_SECONDS)
+        try:
+            done = await asyncio.to_thread(_code_check_once)
+            if done:
+                logger.info("Checked %s coding answer(s)", done)
+        except Exception:
+            logger.exception("Coding answer check failed")
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    task = None
+    tasks = []
     if os.getenv("DISABLE_ATTEMPT_SWEEPER", "").strip().lower() not in ("1", "true", "yes"):
-        task = asyncio.create_task(_deadline_sweeper())
+        tasks.append(asyncio.create_task(_deadline_sweeper()))
+        tasks.append(asyncio.create_task(_code_checker()))
     try:
         yield
     finally:
-        if task:
+        for task in tasks:
             task.cancel()
 
 

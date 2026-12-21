@@ -244,6 +244,9 @@ def _paper_state(db: Session, att: models.Attempt) -> Dict[str, Any]:
         "pauseAt": policy["pauseAt"],
         "submitAt": policy["submitAt"],
         "flagged": bool(att.flagged),
+        "pausedAt": att.pausedAt,
+        "autoResumeSeconds": exam_engine.auto_resume_seconds(test),
+        "cameraEnabled": exam_engine.camera_enabled(test),
     }
 
 
@@ -274,6 +277,8 @@ def get_attempt_state(
     _require_own_attempt(current_user, att)
     if att.status not in exam_engine.ACTIVE_STATUSES:
         return {"attemptId": att.id, "status": att.status}
+    if exam_engine.maybe_auto_resume(db, att):
+        db.commit()
     return _paper_state(db, att)
 
 

@@ -60,6 +60,9 @@ class CreateExamPayload(BaseModel):
     roster: List[RosterEntry] = Field(default_factory=list)
     openNow: bool = False
     showResultToStudent: bool = False
+    cameraEnabled: bool = False  # camera proctoring; off by default (lab cameras were unreliable)
+    autoResumeSeconds: int = Field(default=60, ge=0, le=3600)  # 0 = paused students wait for a trainer
+    autoCheckCode: bool = True  # run coding answers against hidden test cases after submit
 
 
 class RosterPayload(BaseModel):
@@ -260,6 +263,9 @@ def _link_summary(db: Session, link: models.ExamLink) -> dict:
         "totalMarks": test.totalMarks if test else 0,
         "rosterCount": roster_count,
         "openEntry": _open_entry(test),
+        "cameraEnabled": exam_engine.camera_enabled(test),
+        "autoResumeSeconds": exam_engine.auto_resume_seconds(test),
+        "autoCheckCode": bool(settings.get("autoCheckCode")),
         "startTime": sched.startTime if sched else None,
         "endTime": sched.endTime if sched else None,
         "createdAt": link.createdAt,
@@ -406,6 +412,9 @@ def create_exam_link(
         "enablePalette": True,
         "strikePauseAt": 3,
         "strikeSubmitAt": 5,
+        "cameraEnabled": payload.cameraEnabled,
+        "autoResumeSeconds": payload.autoResumeSeconds,
+        "autoCheckCode": payload.autoCheckCode,
     }
     test = models.Test(
         id=models.generate_uuid("t-"),
@@ -565,6 +574,78 @@ def set_open_entry(
     test.settings_json = json.dumps(settings)
     db.commit()
     return _link_summary(db, link)
+
+
+class ExamSettingsPayload(BaseModel):
+    cameraEnabled: Optional[bool] = None
+    autoResumeSeconds: Optional[int] = Field(default=None, ge=0, le=3600)
+    autoCheckCode: Optional[bool] = None
+
+
+@router.post("/exam-day/links/{code}/settings")
+def update_exam_settings(
+    code: str,
+    payload: ExamSettingsPayload,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles(*STAFF)),
+):
+    """Change camera / auto-resume / auto code check on an existing exam (applies on the student's next reload)."""
+    link = _get_link(db, code)
+    _require_link_owner(link, current_user, db)
+    test = db.query(models.Test).filter(models.Test.id == link.testId).first()
+    settings = test.settings
+    for field in ("cameraEnabled", "autoResumeSeconds", "autoCheckCode"):
+        value = getattr(payload, field)
+        if value is not None:
+            settings[field] = value
+    test.settings_json = json.dumps(settings)
+    db.commit()
+    return _link_summary(db, link)
+
+
+class ExtraTimePayload(BaseModel):
+    attemptId: str
+    minutes: int = Field(ge=1, le=120)
+
+
+@router.post("/exam-day/links/{code}/extra-time")
+def give_extra_time(
+    code: str,
+    payload: ExtraTimePayload,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles(*STAFF)),
+):
+    """Give one student extra minutes (for time lost to a problem on their computer)."""
+    link = _get_link(db, code)
+    _require_link_owner(link, current_user, db)
+    att = db.query(models.Attempt).filter(
+        models.Attempt.id == payload.attemptId, models.Attempt.scheduleId == link.scheduleId
+    ).first()
+    if not att:
+        raise HTTPException(status_code=404, detail="That student's attempt was not found in this exam.")
+    if att.status not in exam_engine.ACTIVE_STATUSES:
+        raise HTTPException(status_code=400, detail="This student has already submitted.")
+    exam_engine.give_extra_time(att, payload.minutes)
+    db.commit()
+    return {"attemptId": att.id, "expiresAt": att.expiresAt}
+
+
+@router.post("/exam-day/links/{code}/resume-all")
+def resume_all_paused(
+    code: str,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles(*STAFF)),
+):
+    """Resume every paused student in this exam at once."""
+    link = _get_link(db, code)
+    _require_link_owner(link, current_user, db)
+    paused = db.query(models.Attempt).filter(
+        models.Attempt.scheduleId == link.scheduleId, models.Attempt.status == "paused"
+    ).all()
+    for att in paused:
+        exam_engine.resume_attempt(att)
+    db.commit()
+    return {"resumed": len(paused)}
 
 
 @router.get("/exam-day/links/{code}/results.csv")

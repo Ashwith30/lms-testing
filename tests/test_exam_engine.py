@@ -238,7 +238,7 @@ def run_tests():
     r = violate(att1, "u-ee-s1")
     check(r["action"] == "warn" and r["strikes"] == 2, "strike 2 is a warning")
     set_attempt(att1, lastStrikeAt=iso_ago(seconds=10))
-    r = violate(att1, "u-ee-s1", "MULTIPLE_SCREENS")
+    r = violate(att1, "u-ee-s1", "FULLSCREEN_EXIT")
     check(r["action"] == "paused" and r["status"] == "paused", "strike 3 pauses the test")
     check(sync(att1, "u-ee-s1", "q-ee-fb-2", textAnswer="4").status_code == 409, "answers are blocked while paused")
     r = violate(att1, "u-ee-s1")
