@@ -1,3 +1,4 @@
+from starlette.concurrency import run_in_threadpool
 import base64
 import datetime
 import json
@@ -878,17 +879,7 @@ def get_snapshot_auth_user(
     return user
 
 
-@router.post("/{attempt_id}/snapshots")
-async def upload_attempt_snapshot(
-    attempt_id: str,
-    request: Request,
-    db: Session = Depends(get_db),
-    current_user: models.User = Depends(get_current_user)
-):
-    """
-    Uploads a proctoring webcam snapshot.
-    Requirement 3: Permit uploads only for the authenticated owner of an in-progress attempt.
-    """
+def _check_snapshot_allowed(attempt_id: str, db: Session, current_user: models.User) -> None:
     att = db.query(models.Attempt).filter(models.Attempt.id == attempt_id).first()
     if not att:
         raise HTTPException(status_code=404, detail="Attempt not found")
@@ -907,6 +898,22 @@ async def upload_attempt_snapshot(
 
     # REV-02: Rate limit snapshot uploads (Max 15 per minute per attempt)
     rate_limiter.check_snapshot_upload_rate_limit(attempt_id, db)
+
+
+@router.post("/{attempt_id}/snapshots")
+async def upload_attempt_snapshot(
+    attempt_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user)
+):
+    """
+    Uploads a proctoring webcam snapshot.
+    Requirement 3: Permit uploads only for the authenticated owner of an in-progress attempt.
+    """
+    # Database work runs in a worker thread: doing it here would freeze the event loop
+    # (and every other request on this server) whenever the database is slow.
+    await run_in_threadpool(_check_snapshot_allowed, attempt_id, db, current_user)
 
     # REV-01: Request-size protection (Content-Length check & streaming read)
     content_type = request.headers.get("content-type", "").lower()
