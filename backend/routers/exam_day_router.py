@@ -79,6 +79,8 @@ class CheckCodePayload(BaseModel):
 class EnterPayload(BaseModel):
     rollNo: str
     name: Optional[str] = Field(default=None, max_length=200)  # used when the exam has no roster
+    year: Optional[str] = Field(default=None, max_length=50)
+    branch: Optional[str] = Field(default=None, max_length=100)
 
 
 # ---------------------------------------------------------------------------
@@ -202,6 +204,37 @@ def _add_roster(db: Session, link: models.ExamLink, entries: List[RosterEntry]) 
     return {"added": added, "alreadyOnRoster": skipped, "total": len(existing)}
 
 
+ENTRY_INFO_PREFIX = "exam_entry:"
+
+
+def _entry_key(schedule_id: str, student_id: str) -> str:
+    return f"{ENTRY_INFO_PREFIX}{schedule_id}:{student_id}"
+
+
+def _save_entry_info(db: Session, schedule_id: str, student_id: str, year: Optional[str], branch: Optional[str]) -> None:
+    """Year and branch a student typed on the open link (kept per exam in app_settings, no schema change)."""
+    year, branch = (year or "").strip()[:50], (branch or "").strip()[:100]
+    if not year and not branch:
+        return
+    key = _entry_key(schedule_id, student_id)
+    row = db.query(models.AppSetting).filter(models.AppSetting.key == key).first()
+    if not row:
+        row = models.AppSetting(key=key)
+        db.add(row)
+    row.value = json.dumps({"year": year, "branch": branch})
+
+
+def _entry_infos(db: Session, schedule_id: str) -> Dict[str, dict]:
+    prefix = f"{ENTRY_INFO_PREFIX}{schedule_id}:"
+    out = {}
+    for row in db.query(models.AppSetting).filter(models.AppSetting.key.like(prefix + "%")).all():
+        try:
+            out[row.key[len(prefix):]] = json.loads(row.value or "{}")
+        except Exception:
+            pass
+    return out
+
+
 def _open_entry(test: Optional[models.Test]) -> bool:
     settings = (test.settings if test else None) or {}
     return bool(settings.get("openEntry"))
@@ -266,6 +299,7 @@ def _roster_status(db: Session, link: models.ExamLink) -> List[dict]:
     ):
         attempts[att.studentId] = att  # keep latest
     code_tests = _code_test_totals(db, [a.id for a in attempts.values()])
+    infos = _entry_infos(db, link.scheduleId)
     rows = []
     for sid in ids:
         u = users.get(sid)
@@ -277,6 +311,8 @@ def _roster_status(db: Session, link: models.ExamLink) -> List[dict]:
             "studentId": sid,
             "rollNo": u.studentId if u else sid,
             "name": u.name if u else "",
+            "year": infos.get(sid, {}).get("year") or "",
+            "branch": infos.get(sid, {}).get("branch") or "",
             "status": state,
             "attemptId": att.id if att else None,
             "startedAt": att.startedAt if att else None,
@@ -543,11 +579,11 @@ def export_results(
     total = db.query(models.Test).filter(models.Test.id == link.testId).first().totalMarks
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["Roll No", "Name", "Status", "Score", "Out of", "Percentage", "Coding tests passed", "Strikes", "Flagged", "Flag reason", "Started", "Submitted"])
+    w.writerow(["Roll No", "Name", "Year", "Branch", "Status", "Score", "Out of", "Percentage", "Coding tests passed", "Strikes", "Flagged", "Flag reason", "Started", "Submitted"])
     labels = {"not_started": "Absent / not started", "in_progress": "In progress", "paused": "Paused", "submitted": "Submitted"}
     for r in rows:
         w.writerow([
-            r["rollNo"], r["name"], labels.get(r["status"], r["status"]),
+            r["rollNo"], r["name"], r["year"], r["branch"], labels.get(r["status"], r["status"]),
             "" if r["score"] is None else r["score"], total,
             "" if r["percentage"] is None else round(r["percentage"], 2),
             "" if r["codeTestsTotal"] is None else f'{r["codeTestsPassed"]}/{r["codeTestsTotal"]}',
@@ -689,6 +725,8 @@ def enter_open_exam(code: str, payload: EnterPayload, db: Session = Depends(get_
             detail="This roll number is not on the attendance list for this test. Please tell your invigilator.",
         )
     user = profile.user
+    if payload.year or payload.branch:
+        _save_entry_info(db, link.scheduleId, user.id, payload.year, payload.branch)
     if (user.status or "active").lower() != "active":
         raise HTTPException(status_code=403, detail="Your account is not active. Please tell your invigilator.")
 

@@ -34,6 +34,8 @@ export interface ExamStudentRow {
   studentId: string;
   rollNo: string;
   name: string;
+  year?: string;
+  branch?: string;
   status: RosterStatus;
   attemptId: string | null;
   startedAt: string | null;
@@ -113,7 +115,8 @@ export const examDayService = {
   },
   // Public
   getOpenExam: async (code: string): Promise<OpenExamInfo> => (await api.get(`/open-exam/${code}`)).data,
-  enterOpenExam: async (code: string, rollNo: string, name?: string) => (await api.post(`/open-exam/${code}/enter`, { rollNo, name })).data,
+  enterOpenExam: async (code: string, rollNo: string, extra?: { name?: string; year?: string; branch?: string }) =>
+    (await api.post(`/open-exam/${code}/enter`, { rollNo, ...(extra || {}) })).data,
 };
 
 export interface CodeRunResult {

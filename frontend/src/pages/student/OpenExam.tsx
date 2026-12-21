@@ -29,6 +29,8 @@ export const OpenExam: React.FC = () => {
   const [info, setInfo] = useState<OpenExamInfo | null>(null);
   const [rollNo, setRollNo] = useState('');
   const [name, setName] = useState('');
+  const [year, setYear] = useState('');
+  const [branch, setBranch] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -55,7 +57,11 @@ export const OpenExam: React.FC = () => {
     setError('');
     setLoading(true);
     try {
-      const res = await examDayService.enterOpenExam(info.code, rollNo.trim(), name.trim() || undefined);
+      const res = await examDayService.enterOpenExam(info.code, rollNo.trim(), {
+        name: name.trim() || undefined,
+        year: year || undefined,
+        branch: branch.trim() || undefined,
+      });
       localStorage.setItem('lms_token', res.token);
       localStorage.setItem('lms_current_user', res.user.id);
       let fullUser = res.user;
@@ -132,6 +138,25 @@ export const OpenExam: React.FC = () => {
                   <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Full name" autoComplete="off" />
                 </div>
               )}
+              {info.openEntry && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-sm font-medium text-slate-700">Year</label>
+                    <select
+                      className="w-full mt-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                      value={year}
+                      onChange={(e) => setYear(e.target.value)}
+                    >
+                      <option value="">Select year</option>
+                      {['1st year', '2nd year', '3rd year', '4th year'].map((y) => <option key={y} value={y}>{y}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-sm font-medium text-slate-700">Branch</label>
+                    <Input value={branch} onChange={(e) => setBranch(e.target.value.toUpperCase())} placeholder="e.g. CSE, ECE" autoComplete="off" />
+                  </div>
+                </div>
+              )}
 
               <ul className="text-xs text-slate-500 list-disc pl-5 space-y-1">
                 <li>Allow the camera when asked. The test runs in fullscreen.</li>
@@ -140,7 +165,7 @@ export const OpenExam: React.FC = () => {
               </ul>
 
               {error && <p className="text-sm text-red-600">{error}</p>}
-              <Button type="submit" className="w-full" disabled={loading || !rollNo.trim() || (!!info.openEntry && !name.trim())}>
+              <Button type="submit" className="w-full" disabled={loading || !rollNo.trim() || (!!info.openEntry && (!name.trim() || !year || !branch.trim()))}>
                 {loading ? 'Please wait…' : 'Start'}
               </Button>
             </form>

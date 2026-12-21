@@ -267,6 +267,8 @@ const ExamLinkView: React.FC<{ code: string; onBack: () => void }> = ({ code, on
               <tr>
                 <th className="px-4 py-2">Roll No</th>
                 <th className="px-4 py-2">Name</th>
+                <th className="px-4 py-2">Year</th>
+                <th className="px-4 py-2">Branch</th>
                 <th className="px-4 py-2">Status</th>
                 <th className="px-4 py-2">Strikes</th>
                 <th className="px-4 py-2">Score</th>
@@ -279,6 +281,8 @@ const ExamLinkView: React.FC<{ code: string; onBack: () => void }> = ({ code, on
                 <tr key={s.studentId} className="border-t">
                   <td className="px-4 py-2 font-mono">{s.rollNo}</td>
                   <td className="px-4 py-2">{s.name}</td>
+                  <td className="px-4 py-2">{s.year || '–'}</td>
+                  <td className="px-4 py-2">{s.branch || '–'}</td>
                   <td className="px-4 py-2">
                     <span className={`text-xs px-2 py-1 rounded ${STATUS_LABEL[s.status]?.cls}`}>{STATUS_LABEL[s.status]?.text}</span>
                     {s.flagged && <span className="ml-2 text-xs px-2 py-1 rounded bg-red-100 text-red-700" title={s.flagReason || ''}>Flagged</span>}
@@ -294,7 +298,7 @@ const ExamLinkView: React.FC<{ code: string; onBack: () => void }> = ({ code, on
                 </tr>
               ))}
               {!rows.length && (
-                <tr><td colSpan={7} className="px-4 py-6 text-center text-slate-500">No students here.</td></tr>
+                <tr><td colSpan={9} className="px-4 py-6 text-center text-slate-500">No students here.</td></tr>
               )}
             </tbody>
           </table>
@@ -632,7 +636,7 @@ export const ExamDay: React.FC = () => {
               />
               <p className="text-sm text-slate-600">{roster.length
                 ? `${roster.length} students. Only these roll numbers can open the test. You can add late arrivals afterwards.`
-                : 'Optional. Leave it empty and any student can enter with their roll number and name.'}</p>
+                : 'Optional. Leave it empty and any student can enter with their name, roll number, year and branch.'}</p>
             </div>
 
             <div className="space-y-2">
