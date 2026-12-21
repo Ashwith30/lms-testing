@@ -451,16 +451,7 @@ export const TestAttempt = () => {
               missingFaceStreakRef.current = 0;
             }
 
-            // B. Multiple Faces: requires 3 consecutive cycles (~2.4s)
-            if (res.personCount > 1) {
-              multipleFaceStreakRef.current += 1;
-              if (multipleFaceStreakRef.current >= 3) {
-                multipleFaceStreakRef.current = 0;
-                registerViolationRef.current('MULTIPLE_FACES', `Multiple people (${res.personCount}) detected in camera feed`);
-              }
-            } else {
-              multipleFaceStreakRef.current = 0;
-            }
+            // B. Multiple faces: removed (2026-12-21). In crowded labs it fired constantly on neighbours.
 
             // C. Mobile Phone: requires 2 consecutive cycles (~1.6s)
             if (res.phoneDetected) {
