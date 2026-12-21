@@ -181,6 +181,7 @@ export const TestAttempt = () => {
     return unsubscribe;
   }, []);
 
+  const cameraReportTimesRef = useRef<Record<string, number>>({});
   const pendingViolationsRef = useRef<{ type: ViolationType; reason: string; severity: string; snapshotUrl?: string }[]>([]);
 
   // Apply the server's decision about a strike (warn, pause, auto-submit)
@@ -211,10 +212,17 @@ export const TestAttempt = () => {
       return;
     }
     lastGlobalViolationTimeRef.current = nowMs;
+    // Camera events are log-only: report each kind at most once every 2 minutes, without a snapshot, to keep server load low
+    const isCameraEvent = type === 'FACE_MISSING' || type === 'MULTIPLE_FACES' || type === 'PHONE_DETECTED';
+    if (isCameraEvent) {
+      const last = cameraReportTimesRef.current[type] ?? 0;
+      if (nowMs - last < 120000) return;
+      cameraReportTimesRef.current[type] = nowMs;
+    }
     const attemptId = attemptRef.current.id;
 
     let snapshotUrl: string | undefined;
-    if (videoRef.current && navigator.onLine) {
+    if (!isCameraEvent && videoRef.current && navigator.onLine) {
       try {
         const blob = await captureVideoSnapshotBlob(videoRef.current);
         if (blob) snapshotUrl = await uploadSnapshotFile(attemptId, blob);

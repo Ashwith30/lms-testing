@@ -46,8 +46,11 @@ else:
         DATABASE_URL,
         pool_pre_ping=True,
         pool_recycle=300,
-        pool_size=10,
-        max_overflow=20,
+        # Per instance. Cloud Run scales out to many instances, so keep this small
+        # to stay under the Cloud SQL connection limit (instances x 10).
+        pool_size=int(os.getenv("DB_POOL_SIZE", "5")),
+        max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "5")),
+        pool_timeout=15,
         connect_args=connect_args
     )
     db_type = "PostgreSQL"

@@ -84,9 +84,10 @@ jobs:
             --allow-unauthenticated \
             --port=8080 \
             --cpu=1 \
-            --memory=512Mi \
-            --min-instances=0 \
-            --max-instances=5 \
+            --memory=1Gi \
+            --min-instances=1 \
+            --max-instances=15 \
+            --concurrency=40 \
             --add-cloudsql-instances="${CLOUD_SQL_CONNECTION_NAME}" \
             --set-secrets="DATABASE_URL=LMS_DATABASE_URL:latest,JWT_SECRET_KEY=LMS_JWT_SECRET_KEY:latest" \
             --update-env-vars="^|^ENVIRONMENT=production${EXTRA_ENV}"
