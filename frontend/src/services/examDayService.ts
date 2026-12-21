@@ -43,6 +43,8 @@ export interface ExamStudentRow {
   flagged: boolean;
   flagReason: string | null;
   gradingStatus: string | null;
+  codeTestsPassed: number | null;
+  codeTestsTotal: number | null;
 }
 
 export interface ExamLinkDetail extends ExamLinkSummary {
@@ -94,6 +96,8 @@ export const examDayService = {
     (await api.post('/exam-day/links', payload)).data,
   getLink: async (code: string): Promise<ExamLinkDetail> => (await api.get(`/exam-day/links/${code}`)).data,
   addRoster: async (code: string, roster: RosterEntry[]) => (await api.post(`/exam-day/links/${code}/roster`, { roster })).data,
+  checkCode: async (code: string, opts: { restart?: boolean; applyMarks?: boolean }): Promise<{ checked: number; remaining: number; submittedAttempts: number; error: string | null }> =>
+    (await api.post(`/exam-day/links/${code}/check-code`, opts, { timeout: 120000 })).data,
   setOpen: async (code: string, isOpen: boolean): Promise<ExamLinkSummary> => (await api.post(`/exam-day/links/${code}/open`, { isOpen })).data,
   downloadResults: async (code: string, filename: string) => {
     const res = await api.get(`/exam-day/links/${code}/results.csv`, { responseType: 'blob' });

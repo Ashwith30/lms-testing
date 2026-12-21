@@ -30,7 +30,7 @@ EXAM_ENGINE_COLUMNS = {
         ("reloadCount", "INTEGER DEFAULT 0"),
         ("gradingStatus", "VARCHAR(50)"),
     ],
-    "answers": [("marksAwarded", "FLOAT")],
+    "answers": [("marksAwarded", "FLOAT"), ("testResults_json", "TEXT")],
 }
 
 

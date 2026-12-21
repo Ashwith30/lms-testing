@@ -648,6 +648,7 @@ class Answer(Base):
     timeTakenSeconds = Column(Integer, nullable=True)
     isCorrect = Column(Boolean, nullable=True)
     marksAwarded = Column(Float, nullable=True)  # Set by auto-grading, or by a trainer for written answers
+    testResults_json = Column(Text, nullable=True)  # Coding answers: test cases passed on Judge0 (code_grading)
 
     attempt = relationship("Attempt", back_populates="answers_records")
     question = relationship("Question")

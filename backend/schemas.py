@@ -300,6 +300,7 @@ class ReviewQuestion(BaseModel):
     textAnswer: Optional[str] = None
     marksAwarded: Optional[float] = None
     acceptedAnswers: Optional[List[str]] = None
+    testCases: Optional[Dict[str, Any]] = None  # coding answers: {"passed", "total", "language", "status"}
     isCorrect: Optional[bool] = None
     correctAnswer: Optional[str] = None
     explanation: Optional[str] = None

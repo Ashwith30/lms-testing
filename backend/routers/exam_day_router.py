@@ -20,8 +20,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+import code_grading
 import exam_engine
 import models
+from routers import code_router
 from auth import create_access_token, get_user_institution_id, hash_password, require_roles
 from database import get_db
 
@@ -66,6 +68,12 @@ class RosterPayload(BaseModel):
 
 class OpenPayload(BaseModel):
     isOpen: bool
+
+
+class CheckCodePayload(BaseModel):
+    restart: bool = False  # clear earlier results and check every answer again
+    applyMarks: bool = True  # give marks = marks x passed/total where a trainer has not marked by hand
+    batchSize: int = Field(default=4, ge=1, le=10)
 
 
 class EnterPayload(BaseModel):
@@ -218,6 +226,24 @@ def _link_summary(db: Session, link: models.ExamLink) -> dict:
     }
 
 
+def _code_test_totals(db: Session, attempt_ids: List[str]) -> Dict[str, tuple]:
+    """attemptId -> (test cases passed, test cases run) over all checked coding answers."""
+    out: Dict[str, list] = {}
+    if not attempt_ids:
+        return {}
+    for ans in (
+        db.query(models.Answer)
+        .filter(models.Answer.attemptId.in_(attempt_ids), models.Answer.testResults_json.isnot(None)).all()
+    ):
+        r = code_grading.stored_results(ans)
+        if not r or r.get("pending"):
+            continue
+        t = out.setdefault(ans.attemptId, [0, 0])
+        t[0] += int(r.get("passed") or 0)
+        t[1] += int(r.get("total") or 0)
+    return {k: (v[0], v[1]) for k, v in out.items()}
+
+
 def _roster_status(db: Session, link: models.ExamLink) -> List[dict]:
     targets = (
         db.query(models.ScheduleStudentTarget)
@@ -232,6 +258,7 @@ def _roster_status(db: Session, link: models.ExamLink) -> List[dict]:
         .order_by(models.Attempt.startedAt.asc()).all()
     ):
         attempts[att.studentId] = att  # keep latest
+    code_tests = _code_test_totals(db, [a.id for a in attempts.values()])
     rows = []
     for sid in ids:
         u = users.get(sid)
@@ -253,6 +280,8 @@ def _roster_status(db: Session, link: models.ExamLink) -> List[dict]:
             "flagged": bool(att.flagged) if att else False,
             "flagReason": att.flagReason if att else None,
             "gradingStatus": att.gradingStatus if att else None,
+            "codeTestsPassed": code_tests[att.id][0] if att and att.id in code_tests else None,
+            "codeTestsTotal": code_tests[att.id][1] if att and att.id in code_tests else None,
         })
     rows.sort(key=lambda r: r["rollNo"] or "")
     return rows
@@ -484,13 +513,14 @@ def export_results(
     total = db.query(models.Test).filter(models.Test.id == link.testId).first().totalMarks
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["Roll No", "Name", "Status", "Score", "Out of", "Percentage", "Strikes", "Flagged", "Flag reason", "Started", "Submitted"])
+    w.writerow(["Roll No", "Name", "Status", "Score", "Out of", "Percentage", "Coding tests passed", "Strikes", "Flagged", "Flag reason", "Started", "Submitted"])
     labels = {"not_started": "Absent / not started", "in_progress": "In progress", "paused": "Paused", "submitted": "Submitted"}
     for r in rows:
         w.writerow([
             r["rollNo"], r["name"], labels.get(r["status"], r["status"]),
             "" if r["score"] is None else r["score"], total,
             "" if r["percentage"] is None else round(r["percentage"], 2),
+            "" if r["codeTestsTotal"] is None else f'{r["codeTestsPassed"]}/{r["codeTestsTotal"]}',
             r["strikes"], "Yes" if r["flagged"] else "", r["flagReason"] or "",
             r["startedAt"] or "", r["submittedAt"] or "",
         ])
@@ -500,6 +530,82 @@ def export_results(
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.post("/exam-day/links/{code}/check-code")
+def check_coding_answers(
+    code: str,
+    payload: CheckCodePayload,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles(*STAFF)),
+):
+    """Run submitted coding answers against each question's test cases on Judge0.
+
+    Works through a few answers per call so no request runs long; the page calls again until
+    `remaining` is 0. Answers already checked are skipped unless `restart` is set.
+    """
+    link = _get_link(db, code)
+    _require_link_owner(link, current_user, db)
+    key = code_router._get_key(db)
+    if not key:
+        raise HTTPException(status_code=400, detail="Save the Judge0 key on the Exam Day page first.")
+
+    attempts = (
+        db.query(models.Attempt)
+        .filter(models.Attempt.scheduleId == link.scheduleId,
+                models.Attempt.status.notin_(exam_engine.ACTIVE_STATUSES)).all()
+    )
+    pending = []  # (attempt, question, answer, max marks)
+    q_cache: Dict[str, Optional[models.Question]] = {}
+    for att in attempts:
+        for entry in exam_engine.plan_entries(att.questionPlan):
+            qid = entry["questionId"]
+            if qid not in q_cache:
+                q_cache[qid] = db.query(models.Question).filter(models.Question.id == qid).first()
+            q = q_cache[qid]
+            if not q or not code_grading.is_coding_question(q):
+                continue
+            ans = db.query(models.Answer).filter(
+                models.Answer.attemptId == att.id, models.Answer.questionId == qid
+            ).first()
+            if not ans:
+                continue  # not answered: nothing to run
+            prev = code_grading.stored_results(ans)
+            if payload.restart and prev and not prev.get("pending"):
+                # Keep whether the marks were given automatically, so a re-check can update them
+                ans.testResults_json = json.dumps({"pending": True, "autoMarks": bool(prev.get("autoMarks"))})
+                prev = code_grading.stored_results(ans)
+            if prev is None or prev.get("pending"):
+                pending.append((att, q, ans, float(entry.get("marks") or q.marks or 1.0)))
+    if payload.restart:
+        db.commit()
+
+    run = lambda language, source, stdin: code_router.run_on_judge0(key, language, source, stdin)
+    checked, error = 0, None
+    touched = {}
+    for att, q, ans, max_marks in pending[: payload.batchSize]:
+        try:
+            result = code_grading.check_answer(run, q, ans.subjectiveText or "")
+        except HTTPException as e:
+            error = e.detail
+            break
+        prev = code_grading.stored_results(ans)
+        auto_marked_before = bool(prev and prev.get("autoMarks"))
+        if payload.applyMarks and result["total"] and (ans.marksAwarded is None or auto_marked_before):
+            ans.marksAwarded = round(max_marks * result["passed"] / result["total"], 2)
+            result["autoMarks"] = True
+        ans.testResults_json = json.dumps(result)
+        touched[att.id] = att
+        checked += 1
+    for att in touched.values():
+        exam_engine.grade_attempt(db, att)
+    db.commit()
+    return {
+        "checked": checked,
+        "remaining": len(pending) - checked,
+        "submittedAttempts": len(attempts),
+        "error": error,
+    }
 
 
 # ---------------------------------------------------------------------------

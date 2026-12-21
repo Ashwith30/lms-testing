@@ -24,6 +24,7 @@ from auth import (
 import rate_limiter
 import storage_service
 import exam_engine
+import code_grading
 
 attempt_creation_lock = threading.Lock()
 
@@ -189,6 +190,14 @@ def sync_proctoring_logs(db: Session, attempt_id: str, violation_logs: Any):
             ))
 
 router = APIRouter(prefix="/api/attempts", tags=["attempts"])
+
+
+def _test_case_summary(ans_record) -> Optional[dict]:
+    """Coding answers: test cases passed, without the case-by-case detail."""
+    r = code_grading.stored_results(ans_record)
+    if not r or r.get("pending"):
+        return None
+    return {"passed": r.get("passed", 0), "total": r.get("total", 0), "language": r.get("language"), "status": r.get("status")}
 
 @router.get("", response_model=Union[schemas.PaginatedResponse[schemas.Attempt], List[schemas.Attempt]])
 def get_attempts(
@@ -1405,6 +1414,7 @@ def get_attempt_review(
             "userSelectedOption": user_selected,
             "textAnswer": text_answer,
             "marksAwarded": marks_awarded,
+            "testCases": _test_case_summary(ans_record),
             "acceptedAnswers": exam_engine.accepted_answers(q) if (q.type or "").upper() == "FILL_BLANK" else None,
             "isCorrect": is_correct,
             "correctAnswer": q.correctAnswer,

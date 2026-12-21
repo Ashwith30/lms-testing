@@ -513,6 +513,17 @@ export const TestResult = () => {
                         <span className="block text-xs font-semibold text-slate-500 mb-1">Your answer</span>
                         {textAnswer.trim() ? textAnswer : <span className="italic text-slate-400">No answer</span>}
                       </div>
+                      {(q as any).testCases && (q as any).testCases.total > 0 && (() => {
+                        const tc = (q as any).testCases as { passed: number; total: number; language?: string; status?: string };
+                        const all = tc.passed === tc.total;
+                        return (
+                          <div className={`p-3 rounded-lg border ${all ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : tc.passed > 0 ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-rose-300 bg-rose-50 text-rose-900'}`}>
+                            <span className="font-semibold">Test cases passed: {tc.passed} / {tc.total}</span>
+                            {tc.language && <span className="ml-2 text-xs opacity-75">(run as {tc.language === 'cpp' ? 'C++' : tc.language === 'c' ? 'C' : tc.language === 'java' ? 'Java' : 'Python'})</span>}
+                            {!all && tc.status && <span className="block text-xs mt-1 opacity-75">{tc.status}</span>}
+                          </div>
+                        );
+                      })()}
                       {qType === 'FILL_BLANK' && q.acceptedAnswers && q.acceptedAnswers.length > 0 && (
                         <div className="p-3 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-900">
                           <span className="font-semibold">Accepted answer{q.acceptedAnswers.length > 1 ? 's' : ''}:</span> {q.acceptedAnswers.join(', ')}

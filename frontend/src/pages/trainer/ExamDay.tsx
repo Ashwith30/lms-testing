@@ -62,6 +62,8 @@ const ExamLinkView: React.FC<{ code: string; onBack: () => void }> = ({ code, on
   const [detail, setDetail] = useState<ExamLinkDetail | null>(null);
   const [extraRoster, setExtraRoster] = useState('');
   const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState<{ done: number; left: number | null } | null>(null);
+  const [applyMarks, setApplyMarks] = useState(true);
   const [filter, setFilter] = useState<'all' | 'not_started' | 'in_progress' | 'paused' | 'submitted' | 'flagged'>('all');
 
   const load = useCallback(async () => {
@@ -119,6 +121,30 @@ const ExamLinkView: React.FC<{ code: string; onBack: () => void }> = ({ code, on
       await load();
     } catch (e) {
       toast(errorText(e, 'Could not resume this attempt.'), 'error');
+    }
+  };
+
+  const checkCode = async (restart: boolean) => {
+    setChecking({ done: 0, left: null });
+    let done = 0;
+    let first = true;
+    try {
+      for (let guard = 0; guard < 500; guard++) {
+        const r = await examDayService.checkCode(detail.code, { restart: restart && first, applyMarks });
+        first = false;
+        done += r.checked;
+        setChecking({ done, left: r.remaining });
+        if (r.error) { toast(`Stopped: ${r.error} Press the button again to carry on.`, 'error'); break; }
+        if (r.remaining === 0 || r.checked === 0) {
+          toast(done ? `Checked ${done} coding answer(s) against the test cases.` : 'No new coding answers to check.', 'success');
+          break;
+        }
+      }
+    } catch (e) {
+      toast(errorText(e, 'Could not check the coding answers.'), 'error');
+    } finally {
+      setChecking(null);
+      await load();
     }
   };
 
@@ -189,6 +215,27 @@ const ExamLinkView: React.FC<{ code: string; onBack: () => void }> = ({ code, on
       </div>
 
       <Card>
+        <CardContent className="p-5 space-y-3">
+          <p className="font-medium text-slate-800">Coding test cases</p>
+          <p className="text-sm text-slate-500">
+            After students submit, run every typed coding answer against the question's 3 test cases on Judge0. Each student sees how many
+            test cases passed in their result, and the count goes into the table and the CSV. The language is worked out from the code.
+          </p>
+          <label className="flex items-center gap-2 text-sm text-slate-700">
+            <input type="checkbox" checked={applyMarks} onChange={(e) => setApplyMarks(e.target.checked)} />
+            Also give marks by test cases passed (e.g. 2 of 3 passed = 2/3 of the marks). Marks you gave by hand are kept.
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button onClick={() => checkCode(false)} disabled={!!checking}>
+              {checking ? `Checking… ${checking.done} done${checking.left !== null ? `, ${checking.left} left` : ''}` : 'Check coding answers'}
+            </Button>
+            <Button variant="outline" onClick={() => checkCode(true)} disabled={!!checking}>Check all again</Button>
+          </div>
+          <p className="text-xs text-slate-400">Each test case is one Judge0 run, so 60 students with 2 coding questions is up to 360 runs. Check your RapidAPI plan's limit.</p>
+        </CardContent>
+      </Card>
+
+      <Card>
         <CardContent className="p-0 overflow-x-auto">
           <div className="flex items-center justify-between px-4 py-3 border-b">
             <p className="font-medium text-slate-800">Students ({rows.length})</p>
@@ -202,6 +249,7 @@ const ExamLinkView: React.FC<{ code: string; onBack: () => void }> = ({ code, on
                 <th className="px-4 py-2">Status</th>
                 <th className="px-4 py-2">Strikes</th>
                 <th className="px-4 py-2">Score</th>
+                <th className="px-4 py-2">Coding tests</th>
                 <th className="px-4 py-2"></th>
               </tr>
             </thead>
@@ -216,6 +264,7 @@ const ExamLinkView: React.FC<{ code: string; onBack: () => void }> = ({ code, on
                   </td>
                   <td className="px-4 py-2">{s.strikes}</td>
                   <td className="px-4 py-2">{s.score === null ? '–' : `${s.score} / ${detail.totalMarks}`}</td>
+                  <td className="px-4 py-2">{s.codeTestsTotal ? `${s.codeTestsPassed} / ${s.codeTestsTotal} passed` : '–'}</td>
                   <td className="px-4 py-2 text-right">
                     {s.status === 'paused' && s.attemptId && (
                       <Button size="sm" onClick={() => resume(s.attemptId!)}>Let continue</Button>
@@ -224,7 +273,7 @@ const ExamLinkView: React.FC<{ code: string; onBack: () => void }> = ({ code, on
                 </tr>
               ))}
               {!rows.length && (
-                <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">No students here.</td></tr>
+                <tr><td colSpan={7} className="px-4 py-6 text-center text-slate-500">No students here.</td></tr>
               )}
             </tbody>
           </table>
