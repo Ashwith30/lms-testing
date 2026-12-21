@@ -524,7 +524,7 @@ export const TestAttempt = () => {
   // Poll the server: quickly while paused (to notice the trainer resuming), slowly otherwise
   useEffect(() => {
     if (!attempt) return;
-    const timer = window.setInterval(refreshPaperState, isPaused ? 4000 : 20000);
+    const timer = window.setInterval(refreshPaperState, isPaused ? 8000 : 60000);
     return () => window.clearInterval(timer);
   }, [attempt?.id, isPaused, refreshPaperState]);
 
@@ -716,7 +716,7 @@ export const TestAttempt = () => {
     timers[qId] = window.setTimeout(() => {
       delete timers[qId];
       syncService.syncAnswerDirect(attemptId, qId, null, nextStatus, undefined, undefined, undefined, text);
-    }, 800);
+    }, 6000);
   };
 
   const handleClearResponse = () => {
