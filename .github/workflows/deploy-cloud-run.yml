@@ -65,8 +65,16 @@ jobs:
         env:
           GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
           CLOUD_SQL_CONNECTION_NAME: ${{ secrets.CLOUD_SQL_CONNECTION_NAME }}
+          ADMIN_RESET_EMAIL: ${{ secrets.ADMIN_RESET_EMAIL }}
+          ADMIN_RESET_PASSWORD: ${{ secrets.ADMIN_RESET_PASSWORD }}
         run: |
           IMAGE="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/${BACKEND_SERVICE}:${GITHUB_SHA}"
+
+          # Optional admin recovery: set repo secrets ADMIN_RESET_EMAIL and ADMIN_RESET_PASSWORD
+          EXTRA_ENV=""
+          if [ -n "${ADMIN_RESET_EMAIL}" ] && [ -n "${ADMIN_RESET_PASSWORD}" ]; then
+            EXTRA_ENV="|ADMIN_RESET_EMAIL=${ADMIN_RESET_EMAIL}|ADMIN_RESET_PASSWORD=${ADMIN_RESET_PASSWORD}"
+          fi
 
           gcloud run deploy "${BACKEND_SERVICE}" \
             --project="${GCP_PROJECT_ID}" \
@@ -81,7 +89,7 @@ jobs:
             --max-instances=5 \
             --add-cloudsql-instances="${CLOUD_SQL_CONNECTION_NAME}" \
             --set-secrets="DATABASE_URL=LMS_DATABASE_URL:latest,JWT_SECRET_KEY=LMS_JWT_SECRET_KEY:latest" \
-            --update-env-vars="^|^ENVIRONMENT=production"
+            --update-env-vars="^|^ENVIRONMENT=production${EXTRA_ENV}"
 
           BACKEND_URL=$(gcloud run services describe "${BACKEND_SERVICE}" \
             --project="${GCP_PROJECT_ID}" \
