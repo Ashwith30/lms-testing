@@ -24,6 +24,7 @@ export interface ExamLinkSummary {
   questionsPerStudent: number;
   totalMarks: number;
   rosterCount: number;
+  openEntry?: boolean;
   createdAt: string;
 }
 
@@ -72,6 +73,7 @@ export interface OpenExamInfo {
   durationMinutes: number;
   questionsPerStudent: number;
   totalMarks: number;
+  openEntry?: boolean;
 }
 
 /** Parse pasted roster text: one student per line, "roll number, name" (comma, tab or 2+ spaces). */
@@ -98,6 +100,7 @@ export const examDayService = {
   addRoster: async (code: string, roster: RosterEntry[]) => (await api.post(`/exam-day/links/${code}/roster`, { roster })).data,
   checkCode: async (code: string, opts: { restart?: boolean; applyMarks?: boolean }): Promise<{ checked: number; remaining: number; submittedAttempts: number; error: string | null }> =>
     (await api.post(`/exam-day/links/${code}/check-code`, opts, { timeout: 120000 })).data,
+  setOpenEntry: async (code: string, openEntry: boolean): Promise<ExamLinkSummary> => (await api.post(`/exam-day/links/${code}/open-entry`, { openEntry })).data,
   setOpen: async (code: string, isOpen: boolean): Promise<ExamLinkSummary> => (await api.post(`/exam-day/links/${code}/open`, { isOpen })).data,
   downloadResults: async (code: string, filename: string) => {
     const res = await api.get(`/exam-day/links/${code}/results.csv`, { responseType: 'blob' });
@@ -110,7 +113,7 @@ export const examDayService = {
   },
   // Public
   getOpenExam: async (code: string): Promise<OpenExamInfo> => (await api.get(`/open-exam/${code}`)).data,
-  enterOpenExam: async (code: string, rollNo: string) => (await api.post(`/open-exam/${code}/enter`, { rollNo })).data,
+  enterOpenExam: async (code: string, rollNo: string, name?: string) => (await api.post(`/open-exam/${code}/enter`, { rollNo, name })).data,
 };
 
 export interface CodeRunResult {

@@ -78,6 +78,7 @@ class CheckCodePayload(BaseModel):
 
 class EnterPayload(BaseModel):
     rollNo: str
+    name: Optional[str] = Field(default=None, max_length=200)  # used when the exam has no roster
 
 
 # ---------------------------------------------------------------------------
@@ -201,6 +202,11 @@ def _add_roster(db: Session, link: models.ExamLink, entries: List[RosterEntry]) 
     return {"added": added, "alreadyOnRoster": skipped, "total": len(existing)}
 
 
+def _open_entry(test: Optional[models.Test]) -> bool:
+    settings = (test.settings if test else None) or {}
+    return bool(settings.get("openEntry"))
+
+
 def _link_summary(db: Session, link: models.ExamLink) -> dict:
     sched = db.query(models.Schedule).filter(models.Schedule.id == link.scheduleId).first()
     test = db.query(models.Test).filter(models.Test.id == link.testId).first()
@@ -220,6 +226,7 @@ def _link_summary(db: Session, link: models.ExamLink) -> dict:
         "questionsPerStudent": len(exam_engine.plan_entries(exam_engine.build_question_plan(db, test, "preview"))) if test else 0,
         "totalMarks": test.totalMarks if test else 0,
         "rosterCount": roster_count,
+        "openEntry": _open_entry(test),
         "startTime": sched.startTime if sched else None,
         "endTime": sched.endTime if sched else None,
         "createdAt": link.createdAt,
@@ -355,6 +362,7 @@ def create_exam_link(
         "randomizeQuestions": True,
         "randomizeOptions": True,
         "showResultImmediately": payload.showResultToStudent,
+        "openEntry": not payload.roster,  # no roster: any roll number can enter
         "allowBackNavigation": True,
         "fullscreenRequired": True,
         "autoSubmit": True,
@@ -501,6 +509,28 @@ def set_link_open(
     return _link_summary(db, link)
 
 
+class OpenEntryPayload(BaseModel):
+    openEntry: bool
+
+
+@router.post("/exam-day/links/{code}/open-entry")
+def set_open_entry(
+    code: str,
+    payload: OpenEntryPayload,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles(*STAFF)),
+):
+    """Let any roll number enter (no roster), or go back to roster-only."""
+    link = _get_link(db, code)
+    _require_link_owner(link, current_user, db)
+    test = db.query(models.Test).filter(models.Test.id == link.testId).first()
+    settings = test.settings
+    settings["openEntry"] = payload.openEntry
+    test.settings_json = json.dumps(settings)
+    db.commit()
+    return _link_summary(db, link)
+
+
 @router.get("/exam-day/links/{code}/results.csv")
 def export_results(
     code: str,
@@ -616,7 +646,7 @@ def check_coding_answers(
 def open_exam_info(code: str, db: Session = Depends(get_db)):
     link = _get_link(db, code)
     s = _link_summary(db, link)
-    return {k: s[k] for k in ("code", "title", "batchLabel", "isOpen", "durationMinutes", "questionsPerStudent", "totalMarks")}
+    return {k: s[k] for k in ("code", "title", "batchLabel", "isOpen", "durationMinutes", "questionsPerStudent", "totalMarks", "openEntry")}
 
 
 @router.post("/open-exam/{code}/enter")
@@ -635,6 +665,24 @@ def enter_open_exam(code: str, payload: EnterPayload, db: Session = Depends(get_
         )
         .first()
     )
+    if not profile:
+        test = db.query(models.Test).filter(models.Test.id == link.testId).first()
+        if _open_entry(test):
+            if not link.isOpen:
+                raise HTTPException(status_code=403, detail="The test has not started yet. Please wait for your invigilator to open it, then try again.")
+            if len(roll) > 50:
+                raise HTTPException(status_code=400, detail="That roll number is too long.")
+            _add_roster(db, link, [RosterEntry(rollNo=roll, name=(payload.name or "").strip() or None)])
+            db.commit()
+            profile = (
+                db.query(models.StudentProfile)
+                .join(models.ScheduleStudentTarget, models.ScheduleStudentTarget.studentId == models.StudentProfile.userId)
+                .filter(
+                    models.ScheduleStudentTarget.scheduleId == link.scheduleId,
+                    func.upper(models.StudentProfile.studentNumber) == roll,
+                )
+                .first()
+            )
     if not profile:
         raise HTTPException(
             status_code=403,

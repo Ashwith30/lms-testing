@@ -28,6 +28,7 @@ export const OpenExam: React.FC = () => {
   const [code, setCode] = useState((codeParam || '').toUpperCase());
   const [info, setInfo] = useState<OpenExamInfo | null>(null);
   const [rollNo, setRollNo] = useState('');
+  const [name, setName] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -54,7 +55,7 @@ export const OpenExam: React.FC = () => {
     setError('');
     setLoading(true);
     try {
-      const res = await examDayService.enterOpenExam(info.code, rollNo.trim());
+      const res = await examDayService.enterOpenExam(info.code, rollNo.trim(), name.trim() || undefined);
       localStorage.setItem('lms_token', res.token);
       localStorage.setItem('lms_current_user', res.user.id);
       let fullUser = res.user;
@@ -125,6 +126,13 @@ export const OpenExam: React.FC = () => {
                 />
               </div>
 
+              {info.openEntry && (
+                <div>
+                  <label className="text-sm font-medium text-slate-700">Your full name</label>
+                  <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Full name" autoComplete="off" />
+                </div>
+              )}
+
               <ul className="text-xs text-slate-500 list-disc pl-5 space-y-1">
                 <li>Allow the camera when asked. The test runs in fullscreen.</li>
                 <li>Do not switch tabs, leave fullscreen or copy/paste. Repeated warnings pause the test, and more submit it automatically.</li>
@@ -132,7 +140,7 @@ export const OpenExam: React.FC = () => {
               </ul>
 
               {error && <p className="text-sm text-red-600">{error}</p>}
-              <Button type="submit" className="w-full" disabled={loading || !rollNo.trim()}>
+              <Button type="submit" className="w-full" disabled={loading || !rollNo.trim() || (!!info.openEntry && !name.trim())}>
                 {loading ? 'Please wait…' : 'Start'}
               </Button>
             </form>

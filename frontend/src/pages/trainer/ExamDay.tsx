@@ -114,6 +114,19 @@ const ExamLinkView: React.FC<{ code: string; onBack: () => void }> = ({ code, on
     }
   };
 
+  const toggleOpenEntry = async () => {
+    setBusy(true);
+    try {
+      await examDayService.setOpenEntry(detail.code, !detail.openEntry);
+      await load();
+      toast(detail.openEntry ? 'Only roll numbers on the list can enter now.' : 'Any roll number can enter now.', 'success');
+    } catch (e) {
+      toast(errorText(e, 'Could not change who can enter.'), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const resume = async (attemptId: string) => {
     try {
       await testService.resumeAttempt(attemptId, false);
@@ -189,6 +202,14 @@ const ExamLinkView: React.FC<{ code: string; onBack: () => void }> = ({ code, on
             <Button variant="outline" onClick={() => window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank', 'noopener')}>
               <ExternalLink className="mr-2 h-4 w-4" />Share on WhatsApp
             </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className={`text-xs font-semibold px-2 py-1 rounded ${detail.openEntry ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-700'}`}>
+              {detail.openEntry ? 'Any roll number can enter' : 'Only roll numbers on the list can enter'}
+            </span>
+            <button className="text-blue-600 hover:underline" onClick={toggleOpenEntry} disabled={busy}>
+              {detail.openEntry ? 'Allow only the list' : 'Let anyone enter (skip roster)'}
+            </button>
           </div>
           <p className="text-xs text-slate-500">Exam code: <b>{detail.code}</b>. Students can also open {window.location.origin}/exam and type this code.</p>
         </CardContent>
@@ -426,10 +447,6 @@ export const ExamDay: React.FC = () => {
 
   const create = async () => {
     if (!bank) return;
-    if (!roster.length) {
-      toast('Add the attendance roster first (one roll number per line).', 'error');
-      return;
-    }
     if (perStudent < 1) {
       toast('Choose at least one question per student.', 'error');
       return;
@@ -452,7 +469,7 @@ export const ExamDay: React.FC = () => {
         openNow,
         showResultToStudent: showResult,
       });
-      toast(`Exam created with ${res.roster.total} students.`, 'success');
+      toast(res.roster.total ? `Exam created with ${res.roster.total} students.` : 'Exam created. Any roll number can enter.', 'success');
       navigate(`${base}/exam-day/${res.code}`);
     } catch (e) {
       toast(errorText(e, 'Could not create the exam.'), 'error');
@@ -613,7 +630,9 @@ export const ExamDay: React.FC = () => {
                 value={rosterText}
                 onChange={(e) => setRosterText(e.target.value)}
               />
-              <p className="text-sm text-slate-600">{roster.length} students. Only these roll numbers can open the test. You can add late arrivals afterwards.</p>
+              <p className="text-sm text-slate-600">{roster.length
+                ? `${roster.length} students. Only these roll numbers can open the test. You can add late arrivals afterwards.`
+                : 'Optional. Leave it empty and any student can enter with their roll number and name.'}</p>
             </div>
 
             <div className="space-y-2">
