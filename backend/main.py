@@ -116,6 +116,10 @@ def parse_cors_origins(origins_str: Optional[str] = None) -> list[str]:
     return parsed
 
 origins = parse_cors_origins(os.getenv("CORS_ORIGINS"))
+# The deploy workflow resets CORS_ORIGINS to the Cloud Run frontend URL only, so always allow the custom domain
+for _origin in ("https://lms.phoneticedu.com", "https://www.lms.phoneticedu.com"):
+    if _origin not in origins:
+        origins.append(_origin)
 
 app.add_middleware(
     CORSMiddleware,
