@@ -6,6 +6,8 @@ the same answer twice. Only exams whose settings have autoCheckCode on are check
 when a Judge0 key is saved.
 """
 import datetime
+from sqlalchemy import and_, or_
+import time
 import json
 import logging
 from typing import Dict, List, Optional
@@ -22,6 +24,12 @@ logger = logging.getLogger("lms.code_autocheck")
 
 CLAIM = json.dumps({"pending": True, "autoMarks": True, "auto": True})
 LOOKBACK_DAYS = 3
+# After a Judge0 error (quota, rate limit, bad key) this server stops auto-checking for a while,
+# so a failing key can't turn into a steady stream of calls.
+ERROR_BACKOFF_SECONDS = 300
+_paused_until = 0.0
+# Simulation / load-test students: never spend Judge0 runs scoring them
+TEST_ROLL_PREFIXES = ("LOADTEST", "AVN1LT", "AVN2LT", "LT22")
 
 
 def _coding_question_ids(db: Session) -> List[str]:
@@ -44,6 +52,9 @@ def _max_marks(att: models.Attempt, q: models.Question) -> float:
 
 def run_batch(db: Session, limit: int = 4) -> int:
     """Check up to `limit` answers. Returns how many were checked."""
+    global _paused_until
+    if time.monotonic() < _paused_until:
+        return 0
     key = code_router._get_key(db)
     if not key:
         return 0
@@ -68,6 +79,9 @@ def run_batch(db: Session, limit: int = 4) -> int:
                 models.Attempt.status.notin_(exam_engine.ACTIVE_STATUSES),
                 models.Attempt.submittedAt.isnot(None),
                 models.Attempt.submittedAt >= since)
+        .outerjoin(models.StudentProfile, models.StudentProfile.userId == models.Attempt.studentId)
+        .filter(or_(models.StudentProfile.studentNumber.is_(None),
+                    and_(*[~models.StudentProfile.studentNumber.like(f"{p}%") for p in TEST_ROLL_PREFIXES])))
         .limit(limit * 5)
         .all()
     )
@@ -104,6 +118,7 @@ def run_batch(db: Session, limit: int = 4) -> int:
                 models.Answer.id == ans.id, models.Answer.testResults_json == claim
             ).update({models.Answer.testResults_json: None}, synchronize_session=False)
             db.commit()
+            _paused_until = time.monotonic() + ERROR_BACKOFF_SECONDS
             break
         db.refresh(ans)
         if result["total"] and ans.marksAwarded is None:
