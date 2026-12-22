@@ -67,6 +67,7 @@ jobs:
           CLOUD_SQL_CONNECTION_NAME: ${{ secrets.CLOUD_SQL_CONNECTION_NAME }}
           ADMIN_RESET_EMAIL: ${{ secrets.ADMIN_RESET_EMAIL }}
           ADMIN_RESET_PASSWORD: ${{ secrets.ADMIN_RESET_PASSWORD }}
+          JUDGE0_API_KEY: ${{ secrets.JUDGE0_API_KEY }}
         run: |
           IMAGE="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/${BACKEND_SERVICE}:${GITHUB_SHA}"
 
@@ -74,6 +75,10 @@ jobs:
           EXTRA_ENV=""
           if [ -n "${ADMIN_RESET_EMAIL}" ] && [ -n "${ADMIN_RESET_PASSWORD}" ]; then
             EXTRA_ENV="|ADMIN_RESET_EMAIL=${ADMIN_RESET_EMAIL}|ADMIN_RESET_PASSWORD=${ADMIN_RESET_PASSWORD}"
+          fi
+          # Judge0 key from the repo secret JUDGE0_API_KEY; it takes priority over a key saved on the Exam Day page
+          if [ -n "${JUDGE0_API_KEY}" ]; then
+            EXTRA_ENV="${EXTRA_ENV}|JUDGE0_API_KEY=${JUDGE0_API_KEY}"
           fi
 
           gcloud run deploy "${BACKEND_SERVICE}" \
