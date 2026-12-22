@@ -84,10 +84,12 @@ def run_batch(db: Session, limit: int = 4) -> int:
         if not test or not test.settings.get("autoCheckCode"):
             continue
         # Claim it: only one server gets rowcount 1
+        claim = json.dumps({"pending": True, "autoMarks": True, "auto": True,
+                            "claimedAt": datetime.datetime.now(datetime.timezone.utc).isoformat()})
         claimed = (
             db.query(models.Answer)
             .filter(models.Answer.id == ans.id, models.Answer.testResults_json.is_(None))
-            .update({models.Answer.testResults_json: CLAIM}, synchronize_session=False)
+            .update({models.Answer.testResults_json: claim}, synchronize_session=False)
         )
         db.commit()
         if not claimed:
@@ -99,7 +101,7 @@ def run_batch(db: Session, limit: int = 4) -> int:
             logger.warning("Auto code check stopped: %s", getattr(exc, "detail", exc))
             db.rollback()
             db.query(models.Answer).filter(
-                models.Answer.id == ans.id, models.Answer.testResults_json == CLAIM
+                models.Answer.id == ans.id, models.Answer.testResults_json == claim
             ).update({models.Answer.testResults_json: None}, synchronize_session=False)
             db.commit()
             break

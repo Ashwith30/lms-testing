@@ -838,6 +838,14 @@ def check_coding_answers(
                 # Keep whether the marks were given automatically, so a re-check can update them
                 ans.testResults_json = json.dumps({"pending": True, "autoMarks": bool(prev.get("autoMarks"))})
                 prev = code_grading.stored_results(ans)
+            if prev and prev.get("claimedAt") and not payload.restart:
+                # The automatic check is scoring this one right now: don't pay for it twice
+                try:
+                    claimed_at = datetime.datetime.fromisoformat(prev["claimedAt"])
+                    if (datetime.datetime.now(datetime.timezone.utc) - claimed_at).total_seconds() < 300:
+                        continue
+                except (TypeError, ValueError):
+                    pass
             if prev is None or prev.get("pending"):
                 pending.append((att, q, ans, float(entry.get("marks") or q.marks or 1.0)))
     if payload.restart:
