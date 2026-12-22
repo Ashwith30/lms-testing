@@ -4,7 +4,9 @@ The API key is stored server-side: either the JUDGE0_API_KEY environment variabl
 admin from the Exam Day page (kept in app_settings). It is never returned to the browser.
 """
 import base64
+import hashlib
 import os
+from collections import OrderedDict
 import threading
 import time
 from typing import Dict, Optional
@@ -33,6 +35,11 @@ LANGUAGES: Dict[str, Dict] = {
 MIN_SECONDS_BETWEEN_RUNS = 3
 _last_run: Dict[str, float] = {}
 _lock = threading.Lock()
+# Same code + language + input gives the same result: reuse it instead of paying for another Judge0 run
+# (students click Run repeatedly, and scoring re-runs the visible sample). Only settled results are kept.
+_CACHE_MAX = 5000
+_CACHEABLE = {"accepted", "wrong answer", "compilation error"}
+_result_cache: "OrderedDict[str, dict]" = OrderedDict()
 
 
 def _get_key(db: Session) -> Optional[str]:
@@ -57,6 +64,23 @@ def _unb64(s: Optional[str]) -> str:
 
 
 def run_on_judge0(key: str, language: str, source: str, stdin: str) -> dict:
+    cache_key = hashlib.sha256(f"{language}\0{source}\0{stdin}".encode("utf-8", "replace")).hexdigest()
+    with _lock:
+        hit = _result_cache.get(cache_key)
+        if hit is not None:
+            _result_cache.move_to_end(cache_key)
+            return dict(hit)
+    result = _run_on_judge0(key, language, source, stdin)
+    status = (result.get("status") or "").lower()
+    if status in _CACHEABLE or status.startswith("runtime error"):
+        with _lock:
+            _result_cache[cache_key] = dict(result)
+            while len(_result_cache) > _CACHE_MAX:
+                _result_cache.popitem(last=False)
+    return result
+
+
+def _run_on_judge0(key: str, language: str, source: str, stdin: str) -> dict:
     lang = LANGUAGES[language]
     try:
         resp = requests.post(
