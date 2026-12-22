@@ -24,10 +24,17 @@ import { Button } from '../../components/ui/Button';
 import { resultService, StudentResult } from '../../services/resultService';
 import { testService } from '../../services/testService';
 import { Question, ViolationLog } from '../../types';
+import { useAuth } from '../../context/AuthContext';
 
 export const TestResult = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { logout } = useAuth();
+  // After a test the student is logged out, so the back button cannot reach the dashboard.
+  const finishAndLogout = () => {
+    logout();
+    navigate('/student/login', { replace: true });
+  };
   const [result, setResult] = useState<StudentResult | null>(null);
   const [questions, setQuestions] = useState<Question[]>([]);
   const [showReview, setShowReview] = useState(false);
@@ -217,7 +224,7 @@ export const TestResult = () => {
             <p className="text-slate-600 mb-8">
               Your test has been submitted successfully. Results will be available after evaluation by your trainer.
             </p>
-            <Button onClick={() => navigate('/student/dashboard')}>Return to Dashboard</Button>
+            <Button onClick={finishAndLogout}>Finish &amp; log out</Button>
           </CardContent>
         </Card>
       </div>
@@ -344,8 +351,8 @@ export const TestResult = () => {
                 {showReview ? <ChevronUp className="ml-2 h-4 w-4" /> : <ChevronDown className="ml-2 h-4 w-4" />}
               </Button>
             )}
-            <Button onClick={() => navigate('/student/dashboard')} size="lg">
-              Return to Dashboard
+            <Button onClick={finishAndLogout} size="lg">
+              Finish &amp; log out
             </Button>
           </div>
         </CardContent>
