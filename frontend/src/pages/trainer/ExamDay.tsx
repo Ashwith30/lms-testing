@@ -184,6 +184,17 @@ const ExamLinkView: React.FC<{ code: string; onBack: () => void }> = ({ code, on
     }
   };
 
+  const reopenSection = async (attemptId: string, rollNo: string, sectionIndex: number, title: string) => {
+    if (!window.confirm(`Put ${rollNo} back into "${title}" with its full time? Their saved answers are kept. Ask them to reload the page.`)) return;
+    try {
+      await examDayService.reopenSection(detail.code, attemptId, sectionIndex);
+      toast(`${rollNo} is back in ${title}. Ask them to reload the page.`, 'success');
+      await load();
+    } catch (e) {
+      toast(errorText(e, 'Could not reopen the section.'), 'error');
+    }
+  };
+
   const extraTime = async (attemptId: string, rollNo: string) => {
     const raw = window.prompt(`Extra minutes for ${rollNo}?`, '10');
     const minutes = raw ? parseInt(raw, 10) : NaN;
@@ -401,13 +412,18 @@ const ExamLinkView: React.FC<{ code: string; onBack: () => void }> = ({ code, on
                         <div>
                           <p className="font-semibold text-slate-700 mb-2">Sections</p>
                           <table className="w-full">
-                            <thead className="text-slate-500"><tr><th className="text-left py-1">Section</th><th className="text-left">Answered</th><th className="text-left">Marks</th></tr></thead>
+                            <thead className="text-slate-500"><tr><th className="text-left py-1">Section</th><th className="text-left">Answered</th><th className="text-left">Marks</th><th></th></tr></thead>
                             <tbody>
-                              {(s.sections || []).map((sx) => (
+                              {(s.sections || []).map((sx, si) => (
                                 <tr key={sx.title} className="border-t border-slate-200">
                                   <td className="py-1">{sx.title}</td>
                                   <td>{sx.answered} / {sx.total}</td>
                                   <td>{sx.marks === null ? '–' : `${sx.marks} / ${sx.maxMarks}`}</td>
+                                  <td className="text-right">
+                                    {s.currentSectionIndex != null && si < s.currentSectionIndex && (
+                                      <button className="text-blue-600 hover:underline" onClick={(e) => { e.stopPropagation(); reopenSection(s.attemptId!, s.rollNo, si, sx.title); }}>Reopen</button>
+                                    )}
+                                  </td>
                                 </tr>
                               ))}
                             </tbody>

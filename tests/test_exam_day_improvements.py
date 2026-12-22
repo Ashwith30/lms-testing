@@ -84,6 +84,24 @@ def run():
     check(r.json()["passed"]==0 and "ZeroDivision" in r.json()["cases"][0]["error"], "failing sample shows the error")
     r=requests.post(f"{B}/code/run-samples",headers=h2,json={"attemptId":a1,"questionId":"qc","language":"python","source":good})
     check(r.status_code==404, "cannot run samples on someone else's attempt")
+    # section skip guard + reopen
+    r=requests.post(f"{B}/exam-day/links",headers=H,json={"bankIds":["b"],"title":"T2","durationMinutes":30,"sections":[{"category":"Quantitative Aptitude","count":1,"durationMinutes":10},{"category":"Coding","count":1,"durationMinutes":10}],"roster":[],"openNow":True})
+    check(r.status_code==200, f"timed exam created {r.text[:200]}")
+    c2=r.json()["code"]
+    e=requests.post(f"{B}/open-exam/{c2}/enter",json={"rollNo":"R3","name":"S R3","year":"3rd year","branch":"CSE"}).json()
+    h3={"Authorization":f"Bearer {e['token']}"}
+    a3=requests.post(f"{B}/attempts",headers=h3,json={"testId":e["testId"],"scheduleId":e["scheduleId"]}).json()["id"]
+    r1=requests.post(f"{B}/attempts/{a3}/sections/next",headers=h3)
+    r2=requests.post(f"{B}/attempts/{a3}/sections/next",headers=h3)
+    check(r1.status_code==200 and r1.json()["currentSectionIndex"]==1 and r2.status_code==200 and r2.json()["currentSectionIndex"]==1, f"double click on next section moves only once ({r1.status_code} {r1.text[:150]} | {r2.status_code} {r2.text[:150]})")
+    r=requests.post(f"{B}/exam-day/links/{c2}/reopen-section",headers=H,json={"attemptId":a3,"sectionIndex":0})
+    st=requests.get(f"{B}/attempts/{a3}/state",headers=h3).json()
+    check(r.status_code==200 and st["currentSectionIndex"]==0, f"admin can reopen a skipped section ({r.text[:120]})")
+    r=requests.post(f"{B}/exam-day/links/{c2}/reopen-section",headers=H,json={"attemptId":a3,"sectionIndex":1})
+    check(r.status_code==400, "cannot reopen a section not reached yet")
+    d=Session(); a=d.query(models.Attempt).get(a3); a.sectionStartedAt=ago(60*60); d.commit(); d.close()
+    r=requests.post(f"{B}/attempts/{a3}/sections/next",headers=h3)
+    check(r.status_code==200 and r.json()["currentSectionIndex"]==1, f"next after the section's time ran out lands on the next section, not beyond ({r.status_code} {r.text[:100]})")
     # older exam without auto check, with many unchecked coding answers: must not starve the checker
     d=Session()
     d.add(models.Test(id="t-old",title="old",authorId="u-a",status="Published",settings_json=json.dumps({"duration":30})))

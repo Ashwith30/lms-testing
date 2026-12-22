@@ -52,6 +52,7 @@ export interface ExamStudentRow {
   codeTestsPassed: number | null;
   codeTestsTotal: number | null;
   currentSection?: string | null;
+  currentSectionIndex?: number | null;
   sectionSecondsLeft?: number | null;
   answeredCount?: number;
   questionCount?: number;
@@ -131,6 +132,8 @@ export const examDayService = {
     (await api.post(`/exam-day/links/${code}/settings`, settings)).data,
   giveExtraTime: async (code: string, attemptId: string, minutes: number): Promise<{ attemptId: string; expiresAt: string }> =>
     (await api.post(`/exam-day/links/${code}/extra-time`, { attemptId, minutes })).data,
+  reopenSection: async (code: string, attemptId: string, sectionIndex: number): Promise<{ attemptId: string; currentSectionIndex: number; expiresAt: string }> =>
+    (await api.post(`/exam-day/links/${code}/reopen-section`, { attemptId, sectionIndex })).data,
   getStudentEvents: async (code: string, attemptId: string): Promise<StudentEvents> =>
     (await api.get(`/exam-day/links/${code}/students/${attemptId}/events`)).data,
   resumeAll: async (code: string): Promise<{ resumed: number }> => (await api.post(`/exam-day/links/${code}/resume-all`)).data,

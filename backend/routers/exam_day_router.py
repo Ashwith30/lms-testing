@@ -342,6 +342,7 @@ def _attempt_progress(db: Session, atts: List[models.Attempt]) -> Dict[str, dict
             pass
         out[att.id] = {
             "currentSection": section_title,
+            "currentSectionIndex": cur if att.status in exam_engine.ACTIVE_STATUSES and secs else None,
             "sectionSecondsLeft": section_left,
             "answeredCount": sum(sx["answered"] for sx in sections),
             "questionCount": sum(sx["total"] for sx in sections),
@@ -704,6 +705,48 @@ def update_exam_settings(
     test.settings_json = json.dumps(settings)
     db.commit()
     return _link_summary(db, link)
+
+
+class ReopenSectionPayload(BaseModel):
+    attemptId: str
+    sectionIndex: int = Field(ge=0)
+
+
+@router.post("/exam-day/links/{code}/reopen-section")
+def reopen_section(
+    code: str,
+    payload: ReopenSectionPayload,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles(*STAFF)),
+):
+    """Put a student back into an earlier section with its full time (e.g. a section was skipped by mistake).
+    Saved answers are kept, and the exam end time is pushed back if the remaining sections would not fit."""
+    link = _get_link(db, code)
+    _require_link_owner(link, current_user, db)
+    att = db.query(models.Attempt).filter(
+        models.Attempt.id == payload.attemptId, models.Attempt.scheduleId == link.scheduleId
+    ).first()
+    if not att:
+        raise HTTPException(status_code=404, detail="That student's attempt was not found in this exam.")
+    if att.status not in exam_engine.ACTIVE_STATUSES:
+        raise HTTPException(status_code=400, detail="This student has already submitted.")
+    plan = att.questionPlan or {}
+    secs = plan.get("sections") or []
+    if not exam_engine.is_sequential(plan) or payload.sectionIndex >= len(secs):
+        raise HTTPException(status_code=400, detail="That section does not exist in this test.")
+    if payload.sectionIndex >= int(att.currentSectionIndex or 0):
+        raise HTTPException(status_code=400, detail="The student has not finished that section yet.")
+    now = exam_engine.utc_now()
+    needed = sum(int(s.get("durationMinutes") or 0) for s in secs[payload.sectionIndex:])
+    ends = models.parse_utc_iso(att.expiresAt) if att.expiresAt else None
+    if ends is not None and needed:
+        short = (now + datetime.timedelta(minutes=needed) - ends).total_seconds()
+        if short > 0:
+            exam_engine.give_extra_time(att, int(short // 60) + 1)
+    att.currentSectionIndex = payload.sectionIndex
+    att.sectionStartedAt = now.isoformat()
+    db.commit()
+    return {"attemptId": att.id, "currentSectionIndex": att.currentSectionIndex, "expiresAt": att.expiresAt}
 
 
 class ExtraTimePayload(BaseModel):

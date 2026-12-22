@@ -293,9 +293,17 @@ def go_to_next_section(
     if att.status != "in_progress":
         raise HTTPException(status_code=409, detail="The test is not in progress.")
     plan = exam_engine.ensure_plan(db, att, exam_engine.get_attempt_test(db, att))
-    exam_engine.advance_expired_sections(att, plan)
+    if exam_engine.advance_expired_sections(att, plan):
+        # The section's time had already run out, so the student is now in the next section.
+        # Moving on again here would skip a whole section.
+        db.commit()
+        return _paper_state(db, att)
     if not plan or not exam_engine.is_sequential(plan):
         raise HTTPException(status_code=400, detail="This test does not use timed sections.")
+    started = models.parse_utc_iso(att.sectionStartedAt) if att.sectionStartedAt else None
+    if started and int(att.currentSectionIndex or 0) > 0 and (exam_engine.utc_now() - started).total_seconds() < 20:
+        # A second click or a retried request right after moving on: don't skip the section just entered
+        return _paper_state(db, att)
     if not exam_engine.advance_to_next_section(att, plan):
         db.commit()
         raise HTTPException(status_code=400, detail="You are already on the last section.")
