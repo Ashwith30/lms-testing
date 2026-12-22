@@ -95,8 +95,13 @@ def run_batch(db: Session, limit: int = 4) -> int:
         q = db.query(models.Question).filter(models.Question.id == ans.questionId).first()
         try:
             result = code_grading.check_answer(run, q, ans.subjectiveText or "")
-        except Exception as exc:  # runner busy / quota: leave it pending for "Check coding answers"
+        except Exception as exc:  # runner busy / quota: give the answer back so the next round retries it
             logger.warning("Auto code check stopped: %s", getattr(exc, "detail", exc))
+            db.rollback()
+            db.query(models.Answer).filter(
+                models.Answer.id == ans.id, models.Answer.testResults_json == CLAIM
+            ).update({models.Answer.testResults_json: None}, synchronize_session=False)
+            db.commit()
             break
         db.refresh(ans)
         if result["total"] and ans.marksAwarded is None:
