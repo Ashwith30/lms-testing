@@ -36,12 +36,14 @@ def reset_and_seed():
 
     print("Seeding standard baseline authenticated accounts with secure bcrypt hashing...")
 
-    # Create baseline users
+    # Create baseline users (override via ADMIN_EMAIL / ADMIN_PASSWORD env vars in production)
+    admin_email = os.getenv("ADMIN_EMAIL", "admin@lms.com")
+    admin_password = os.getenv("ADMIN_PASSWORD", "admin123")
     admin_user = models.User(
         id="u-admin-1",
-        email="admin@lms.com",
+        email=admin_email,
         role="admin",
-        password_hash=hash_password("admin123"),
+        password_hash=hash_password(admin_password),
         createdAt=now
     )
     
@@ -212,7 +214,7 @@ def reset_and_seed():
 
     db.close()
     print("Reset complete! Clean database initialized with baseline accounts and structure:")
-    print("  - Admin:        admin@lms.com / admin123")
+    print(f"  - Admin:        {admin_email}")
     print("  - Institution:  institution@lms.com / institution123")
     print("  - Trainer:      trainer@lms.com / trainer123")
     print("  - Student:      ashwith@example.com / student123 (ID: LMS001)")

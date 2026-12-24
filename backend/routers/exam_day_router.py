@@ -14,7 +14,7 @@ import string
 from collections import Counter, defaultdict
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_
@@ -890,8 +890,26 @@ def open_exam_info(code: str, db: Session = Depends(get_db)):
     return {k: s[k] for k in ("code", "title", "batchLabel", "isOpen", "durationMinutes", "questionsPerStudent", "totalMarks", "openEntry")}
 
 
+MOBILE_UA_RE = re.compile(
+    r"Android|iPhone|iPad|iPod|Mobile|Silk|Kindle|Opera Mini|IEMobile",
+    re.IGNORECASE,
+)
+
+
 @router.post("/open-exam/{code}/enter")
-def enter_open_exam(code: str, payload: EnterPayload, db: Session = Depends(get_db)):
+def enter_open_exam(
+    code: str,
+    payload: EnterPayload,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    ua = request.headers.get("user-agent", "")
+    if MOBILE_UA_RE.search(ua):
+        raise HTTPException(
+            status_code=403,
+            detail="This test can only be taken on a lab computer. Phones and tablets are not allowed.",
+        )
+
     link = _get_link(db, code)
     roll = _norm_roll(payload.rollNo)
     if not roll:

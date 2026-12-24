@@ -2,12 +2,11 @@ import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Search, Calendar, Clock, Play, CheckCircle2,
-  FileText, ArrowRight, Sparkles, XCircle, AlertCircle
+  FileText, ArrowRight, Sparkles, XCircle
 } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
 import { testService } from '../../services/testService';
 import { useAuth } from '../../context/AuthContext';
-import { Test, Schedule, Attempt } from '../../types';
 
 interface TestCardItem {
   id: string;
@@ -24,147 +23,69 @@ interface TestCardItem {
   iconColor: string;
 }
 
-const defaultTests: TestCardItem[] = [
-  {
-    id: 'test-quant-1',
-    title: 'Quantitative Aptitude – Arithmetic & Speed Math',
-    subject: 'Quantitative Aptitude',
-    difficulty: 'MEDIUM',
-    questionsCount: 25,
-    durationMinutes: 35,
-    totalMarks: 50,
-    deadlineText: 'Available until Sep 14, 2024',
-    status: 'in_progress',
-    progress: 60,
-    iconBg: 'bg-blue-50',
-    iconColor: 'text-blue-600',
-  },
-  {
-    id: 'test-lr-1',
-    title: 'Logical Reasoning – Puzzles & Data Interpretation',
-    subject: 'Logical Reasoning',
-    difficulty: 'EASY',
-    questionsCount: 20,
-    durationMinutes: 30,
-    totalMarks: 40,
-    deadlineText: 'Available until Sep 12, 2024',
-    status: 'available',
-    iconBg: 'bg-emerald-50',
-    iconColor: 'text-emerald-600',
-  },
-  {
-    id: 'test-verbal-1',
-    title: 'Verbal Ability – Sentence Correction & Grammar',
-    subject: 'Verbal Ability',
-    difficulty: 'EASY',
-    questionsCount: 20,
-    durationMinutes: 25,
-    totalMarks: 30,
-    deadlineText: 'Missed on Sep 15, 2024',
-    status: 'missed',
-    iconBg: 'bg-rose-50',
-    iconColor: 'text-rose-600',
-  },
-  {
-    id: 'test-tech-1',
-    title: 'Technical Aptitude – Core CS & Output Prediction',
-    subject: 'Technical Aptitude',
-    difficulty: 'MEDIUM',
-    questionsCount: 30,
-    durationMinutes: 45,
-    totalMarks: 60,
-    deadlineText: 'Completed on Sep 16, 2024',
-    status: 'completed',
-    iconBg: 'bg-amber-50',
-    iconColor: 'text-amber-600',
-  },
-  {
-    id: 'test-tcs-mock',
-    title: 'Company Mock Test – TCS NQT National Qualifier',
-    subject: 'Company Mock Test',
-    difficulty: 'HARD',
-    questionsCount: 40,
-    durationMinutes: 60,
-    totalMarks: 80,
-    deadlineText: 'Missed on Sep 20, 2024',
-    status: 'missed',
-    iconBg: 'bg-rose-50',
-    iconColor: 'text-rose-600',
-  },
-  {
-    id: 'test-infosys-mock',
-    title: 'Company Mock Test – Infosys Placement Assessment',
-    subject: 'Company Mock Test',
-    difficulty: 'MEDIUM',
-    questionsCount: 35,
-    durationMinutes: 50,
-    totalMarks: 70,
-    deadlineText: 'Completed on May 10, 2024',
-    status: 'completed',
-    iconBg: 'bg-cyan-50',
-    iconColor: 'text-cyan-600',
-  },
-  {
-    id: 'test-coding-logic',
-    title: 'Coding & Pseudocode Logic Assessment',
-    subject: 'Coding & Logic',
-    difficulty: 'MEDIUM',
-    questionsCount: 15,
-    durationMinutes: 30,
-    totalMarks: 40,
-    deadlineText: 'Completed on May 4, 2024',
-    status: 'completed',
-    iconBg: 'bg-blue-50',
-    iconColor: 'text-blue-600',
-  },
-];
-
 export const StudentTests = () => {
   const { user } = useAuth();
-  const [tests, setTests] = useState<TestCardItem[]>(defaultTests);
+  const [tests, setTests] = useState<TestCardItem[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTrack, setSelectedTrack] = useState('all');
   const [activeTab, setActiveTab] = useState<'all' | 'completed' | 'missed'>('all');
 
   useEffect(() => {
     const fetchLiveTests = async () => {
-      if (user?.id) {
-        try {
-          const upcoming = await testService.getStudentUpcomingTests(user.id);
-          if (upcoming && upcoming.length > 0) {
-            // Deduplicate upcoming tests by test.id so identical tests are not duplicated
-            const uniqueUpcomingMap = new Map<string, typeof upcoming[0]>();
-            upcoming.forEach((item) => {
-              if (item.test?.id && !uniqueUpcomingMap.has(item.test.id)) {
-                uniqueUpcomingMap.set(item.test.id, item);
-              }
-            });
-            const uniqueUpcoming = Array.from(uniqueUpcomingMap.values());
+      if (!user?.id) {
+        setIsLoading(false);
+        return;
+      }
+      try {
+        const upcoming = await testService.getStudentUpcomingTests(user.id);
+        if (upcoming && upcoming.length > 0) {
+          // Deduplicate upcoming tests by test.id so identical tests are not duplicated
+          const uniqueUpcomingMap = new Map<string, typeof upcoming[0]>();
+          upcoming.forEach((item) => {
+            if (item.test?.id && !uniqueUpcomingMap.has(item.test.id)) {
+              uniqueUpcomingMap.set(item.test.id, item);
+            }
+          });
+          const uniqueUpcoming = Array.from(uniqueUpcomingMap.values());
 
-            const dynamicList: TestCardItem[] = uniqueUpcoming.map((item) => {
-              const isCompleted = item.attempt?.status === 'submitted' || item.attempt?.status === 'auto_submitted';
-              const isInProgress = item.attempt?.status === 'in_progress';
-              return {
-                id: item.test.id,
-                title: item.test.title,
-                subject: (item.test as any).category || 'Placement Assessment',
-                difficulty: (((item.test as any).difficulty?.toUpperCase() as any) || 'MEDIUM'),
-                questionsCount: item.test.questionIds?.length || 20,
-                durationMinutes: item.test.settings?.duration || (item.test as any).durationMinutes || 30,
-                totalMarks: item.test.totalMarks,
-                deadlineText: `Available until ${new Date(item.schedule.endTime).toLocaleDateString()}`,
-                status: isCompleted ? 'completed' : isInProgress ? 'in_progress' : 'available',
-                progress: isInProgress ? 50 : undefined,
-                iconBg: 'bg-blue-50',
-                iconColor: 'text-blue-600',
-              };
-            });
-            // Merge dynamic tests (placed first = newest on top) with default mock tests
-            setTests([...dynamicList, ...defaultTests.filter(dt => !dynamicList.some(dl => dl.id === dt.id))]);
-          }
-        } catch (error) {
-          console.error('Failed to load tests', error);
+          const now = Date.now();
+          const dynamicList: TestCardItem[] = uniqueUpcoming.map((item) => {
+            const isCompleted =
+              item.attempt?.status === 'submitted' ||
+              item.attempt?.status === 'auto_submitted' ||
+              item.attempt?.status === 'completed' ||
+              item.attempt?.status === 'terminated_violation';
+            const isInProgress = item.attempt?.status === 'in_progress' || item.attempt?.status === 'paused';
+            const endTimeMs = item.schedule?.endTime ? new Date(item.schedule.endTime).getTime() : NaN;
+            const isMissed = !isCompleted && !isInProgress && !Number.isNaN(endTimeMs) && endTimeMs < now;
+
+            return {
+              id: item.test.id,
+              title: item.test.title,
+              subject: (item.test as any).category || 'Placement Assessment',
+              difficulty: (((item.test as any).difficulty?.toUpperCase() as any) || 'MEDIUM'),
+              questionsCount: item.test.questionIds?.length || 0,
+              durationMinutes: item.test.settings?.duration || (item.test as any).durationMinutes || 30,
+              totalMarks: item.test.totalMarks,
+              deadlineText: item.schedule?.endTime
+                ? `${isMissed ? 'Ended' : 'Available until'} ${new Date(item.schedule.endTime).toLocaleDateString()}`
+                : 'Scheduled',
+              status: isCompleted ? 'completed' : isInProgress ? 'in_progress' : isMissed ? 'missed' : 'available',
+              progress: isInProgress ? 50 : undefined,
+              iconBg: 'bg-blue-50',
+              iconColor: 'text-blue-600',
+            };
+          });
+          setTests(dynamicList);
+        } else {
+          setTests([]);
         }
+      } catch (error) {
+        console.error('Failed to load tests', error);
+        setTests([]);
+      } finally {
+        setIsLoading(false);
       }
     };
     fetchLiveTests();
@@ -195,9 +116,6 @@ export const StudentTests = () => {
 
     return true;
   });
-
-  const latestTest = filteredTests.length > 0 ? filteredTests[0] : null;
-  const otherTests = filteredTests.length > 1 ? filteredTests.slice(1) : [];
 
   return (
     <div className="space-y-6 animate-in pb-10 font-sans text-slate-800">
@@ -319,7 +237,12 @@ export const StudentTests = () => {
 
       {/* Tests List - One Below the Other */}
       <div className="flex flex-col gap-4">
-        {filteredTests.map((test, index) => {
+        {isLoading ? (
+          <div className="text-center py-12 bg-white rounded-xl border border-[#e2e5ea]">
+            <div className="w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
+            <p className="text-xs font-medium text-slate-500">Loading assigned tests...</p>
+          </div>
+        ) : filteredTests.map((test, index) => {
           const isLatest = index === 0;
           return (
             <div

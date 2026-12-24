@@ -6,12 +6,10 @@ import { authService } from '../../services/authService';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { Logo } from '../../components/ui/Logo';
-import { ArrowLeft, Sparkles } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import phoneticLogoFull from '../../assets/phonetic-logo-full.png';
 
 export const TrainerLogin = () => {
-  const showDemoLogin = import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO_LOGIN === 'true';
-
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -19,12 +17,6 @@ export const TrainerLogin = () => {
   const navigate = useNavigate();
   const { login } = useAuth();
   const { toast } = useToast();
-
-  const fillDemo = () => {
-    setEmail('trainer@lms.com');
-    setPassword('trainer123');
-    toast('Filled Demo Trainer credentials', 'success');
-  };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -95,32 +87,8 @@ export const TrainerLogin = () => {
             <Logo size="md" />
           </div>
 
-          <div className="flex items-center justify-between mb-2">
-            <h1 className="text-[28px] font-bold text-slate-900 tracking-tight">Trainer sign in</h1>
-            {showDemoLogin && (
-              <button
-                type="button"
-                onClick={fillDemo}
-                className="flex items-center gap-1.5 text-[12px] font-semibold text-blue-600 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-3 py-1.5 rounded-lg transition-colors"
-                title="Auto-fill demo trainer credentials"
-              >
-                <Sparkles className="h-3.5 w-3.5 text-blue-500" />
-                <span>Fill Demo</span>
-              </button>
-            )}
-          </div>
+          <h1 className="text-[28px] font-bold text-slate-900 tracking-tight mb-2">Trainer sign in</h1>
           <p className="text-[15px] text-slate-400 mb-6 leading-relaxed">Access your dashboard and manage assessments.</p>
-
-          {/* Demo credential callout (development / demo mode only) */}
-          {showDemoLogin && (
-            <div className="mb-6 p-3 bg-blue-50/70 border border-blue-100 rounded-xl flex items-center justify-between text-xs">
-              <div>
-                <span className="font-semibold text-blue-900">Demo Login:</span>{' '}
-                <code className="text-blue-700 bg-white px-1.5 py-0.5 rounded border border-blue-200">trainer@lms.com</code>
-              </div>
-              <code className="text-blue-700 bg-white px-1.5 py-0.5 rounded border border-blue-200">trainer123</code>
-            </div>
-          )}
 
           <form className="space-y-4" onSubmit={handleLogin}>
             <Input
@@ -129,7 +97,7 @@ export const TrainerLogin = () => {
               required
               value={email}
               onChange={e => setEmail(e.target.value)}
-              placeholder="trainer@lms.com"
+              placeholder="Enter your email"
             />
             <Input
               label="Password"

@@ -1,7 +1,7 @@
 import json
 import datetime
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func, case, desc, or_
 from typing import List, Dict, Any, Optional
 import models
@@ -123,10 +123,20 @@ def get_student_analytics(
     if not student:
         raise HTTPException(status_code=404, detail="Student not found")
 
-    attempts = db.query(models.Attempt).filter(
-        models.Attempt.studentId == student_id,
-        models.Attempt.status.in_(["submitted", "auto_submitted", "completed"])
-    ).order_by(models.Attempt.submittedAt).all()
+    attempts = (
+        db.query(models.Attempt)
+        .options(
+            joinedload(models.Attempt.schedule).joinedload(models.Schedule.test),
+            joinedload(models.Attempt.test),
+            joinedload(models.Attempt.answers_records).joinedload(models.Answer.question),
+        )
+        .filter(
+            models.Attempt.studentId == student_id,
+            models.Attempt.status.in_(["submitted", "auto_submitted", "completed", "terminated_violation"]),
+        )
+        .order_by(models.Attempt.submittedAt)
+        .all()
+    )
 
     total_attempts = len(attempts)
     avg_score = round(sum(a.percentage or 0 for a in attempts) / total_attempts, 1) if total_attempts > 0 else 0.0
@@ -135,17 +145,53 @@ def get_student_analytics(
     pass_rate = round((len(passed_attempts) / total_attempts) * 100, 1) if total_attempts > 0 else 0.0
     
     total_violations = sum(a.violations or 0 for a in attempts)
-    integrity_rating = max(0, 100 - total_violations * 10)
+    integrity_rating = max(0, 100 - total_violations * 10) if total_attempts > 0 else 0
+
+    def _calc_duration_minutes(started_iso: Optional[str], submitted_iso: Optional[str]) -> Optional[int]:
+        if not started_iso or not submitted_iso:
+            return None
+        try:
+            s_dt = datetime.datetime.fromisoformat(started_iso.replace("Z", "+00:00"))
+            e_dt = datetime.datetime.fromisoformat(submitted_iso.replace("Z", "+00:00"))
+            if s_dt.tzinfo is None:
+                s_dt = s_dt.replace(tzinfo=datetime.timezone.utc)
+            if e_dt.tzinfo is None:
+                e_dt = e_dt.replace(tzinfo=datetime.timezone.utc)
+            mins = max(1, int(round((e_dt - s_dt).total_seconds() / 60.0)))
+            return mins
+        except Exception:
+            return None
 
     # Progression over time
     progression = []
     for idx, a in enumerate(attempts):
-        test_title = a.schedule.test.title if a.schedule and a.schedule.test else f"Assessment #{idx + 1}"
+        test_obj = (a.schedule.test if a.schedule and a.schedule.test else a.test)
+        test_title = test_obj.title if test_obj else f"Assessment #{idx + 1}"
+        ans_records = a.answers_records or []
+        answered_count = len(ans_records)
+        correct_count = sum(1 for ans in ans_records if ans.isCorrect)
+        accuracy = (
+            round((correct_count / answered_count) * 100, 1)
+            if answered_count > 0
+            else round(a.percentage or 0.0, 1)
+        )
+        first_cat = next(
+            (ans.question.category for ans in ans_records if ans.question and ans.question.category),
+            None,
+        )
+        subject = first_cat or (getattr(test_obj, "category", None) if test_obj else None) or "General"
+        pct = round(a.percentage or 0.0, 1)
         progression.append({
+            "attemptId": a.id,
+            "testId": a.testId or (test_obj.id if test_obj else None),
             "testTitle": test_title,
-            "percentage": a.percentage or 0.0,
-            "score": a.score or 0.0,
-            "date": (a.submittedAt or a.startedAt)[:10] if (a.submittedAt or a.startedAt) else "N/A"
+            "subject": subject,
+            "percentage": pct,
+            "accuracy": accuracy,
+            "score": round(a.score or 0.0, 1),
+            "timeTakenMinutes": _calc_duration_minutes(a.startedAt, a.submittedAt),
+            "passed": pct >= 60.0,
+            "date": (a.submittedAt or a.startedAt)[:10] if (a.submittedAt or a.startedAt) else "N/A",
         })
 
     # Accuracy by difficulty & category analysis

@@ -10,14 +10,14 @@ from sqlalchemy.orm import Session
 import models
 from auth import verify_password
 
-# Thresholds & Windows
-MAX_FAILED_ACCOUNT_ATTEMPTS = 5
+# Thresholds & Windows (env-configurable so 400+ students sharing a college lab NAT IP are never throttled)
+MAX_FAILED_ACCOUNT_ATTEMPTS = int(os.getenv("MAX_FAILED_ACCOUNT_ATTEMPTS", "5"))
 ACCOUNT_LOCKOUT_WINDOW = 300.0  # 5 minutes
 
-MAX_IP_LOGIN_ATTEMPTS = 60  # per minute
+MAX_IP_LOGIN_ATTEMPTS = int(os.getenv("MAX_IP_LOGIN_ATTEMPTS", "500"))  # per minute
 IP_LOGIN_WINDOW = 60.0      # 1 minute
 
-MAX_REGISTRATIONS_PER_IP = 10  # per minute
+MAX_REGISTRATIONS_PER_IP = int(os.getenv("MAX_REGISTRATIONS_PER_IP", "500"))  # per minute
 REGISTRATION_WINDOW = 60.0     # 1 minute
 
 MAX_ATTEMPT_CREATES_PER_USER = 10  # per minute

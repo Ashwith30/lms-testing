@@ -112,7 +112,7 @@ export const StudentLogin = () => {
                   required
                   value={studentId}
                   onChange={e => setStudentId(e.target.value)}
-                  placeholder="e.g. 21CS001 or ashwith@example.com"
+                  placeholder="Enter your roll no or email"
                   className="w-full h-12 pl-11 pr-4 rounded-xl border border-slate-200 bg-white text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 transition-all"
                 />
               </div>

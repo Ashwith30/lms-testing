@@ -615,11 +615,21 @@ def update_attempt(
 
     # 2. Student restrictions
     if current_user.role == "student":
-        # Cannot update completed/submitted attempt
+        # Cannot update completed/submitted/paused/non-active attempt
         if att.status in ("submitted", "auto_submitted", "completed"):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Cannot modify a completed or submitted attempt."
+            )
+        if att.status == "paused":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Your test is paused for review. Please wait for your trainer to resume it."
+            )
+        if att.status != "in_progress":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot modify an attempt that is not in progress."
             )
 
         FORBIDDEN_STUDENT_FIELDS = {
@@ -641,8 +651,30 @@ def update_attempt(
 
         # Allow genuine in-progress updates: answers, deviceInfo, ipAddress
         if "answers" in provided_fields and req.answers and isinstance(req.answers, dict):
+            rate_limiter.check_sync_answer_rate_limit(attempt_id, db)
+            test_for_plan = exam_engine.get_attempt_test(db, att)
+            plan = exam_engine.ensure_plan(db, att, test_for_plan)
+            exam_engine.advance_expired_sections(att, plan)
+            answerable_qids = exam_engine.answerable_question_ids(att, plan) if plan is not None else None
+            plan_qids = exam_engine.plan_question_ids(plan) if plan is not None else None
+
+            for qid in req.answers.keys():
+                if plan_qids is not None:
+                    if qid not in plan_qids:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"Question '{qid}' does not belong to this assessment."
+                        )
+                    if answerable_qids is not None and qid not in answerable_qids:
+                        db.commit()
+                        raise HTTPException(
+                            status_code=status.HTTP_409_CONFLICT,
+                            detail="This section is closed. Answers can no longer be changed."
+                        )
+                else:
+                    _validate_question_belongs_to_attempt(att, qid, db)
+
             for qid, ans_data in req.answers.items():
-                _validate_question_belongs_to_attempt(att, qid, db)
                 ans = db.query(models.Answer).filter(
                     models.Answer.attemptId == attempt_id,
                     models.Answer.questionId == qid
@@ -654,9 +686,20 @@ def update_attempt(
                         questionId=qid
                     )
                     db.add(ans)
+                if isinstance(ans_data, dict) and isinstance(ans_data.get("textAnswer"), str):
+                    text = ans_data["textAnswer"][:exam_engine.MAX_TEXT_ANSWER_LENGTH]
+                    ans.subjectiveText = text if text.strip() else None
                 opt = ans_data.get("selectedOption") if isinstance(ans_data, dict) else ans_data
                 if opt is not None:
                     ans.selectedOptionIds = json.dumps([opt] if isinstance(opt, str) else opt)
+                    candidate_id = opt if isinstance(opt, str) else (opt[0] if isinstance(opt, list) and opt and isinstance(opt[0], str) else None)
+                    if candidate_id and db.query(models.QuestionOption).filter(
+                        models.QuestionOption.id == candidate_id,
+                        models.QuestionOption.questionId == qid,
+                    ).first():
+                        ans.selectedOptionId = candidate_id
+                    else:
+                        ans.selectedOptionId = None
 
         if "deviceInfo" in provided_fields:
             att.deviceInfo = req.deviceInfo
